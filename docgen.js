@@ -724,5 +724,89 @@
     return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE', compressionOptions: { level: 1 } });
   }
 
-  window.DocGen = { init(o){ ver = (o && o.version) || ''; }, fillTemplate, inspectTemplate, docxToPdf, zipFiles, buildVemaXlsx, DOCX_MIME };
+  /** Export satelitních tabulek (Adresy, Děti, Vzdělání…) do importních šablon Vemy (list s daty, Číselníky, Metadata).
+   *  Z řádku se zkratkami sloupců (oscis-A, …) se zjistí, které sloupce šablona má; makeRows(kódy, metadata) vrátí řádky stejné délky.
+   *  Vzorové řádky pod záhlavím se odstraní, listy Číselníky a Metadata zůstávají beze změny. Hodnoty: číslo, Date, text, '' = prázdná buňka. */
+  async function buildVemaSatellite(templateBuf, makeRows){
+    await ensureZip();
+    const zip = await JSZip.loadAsync(templateBuf);
+    const unesc = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    const shared = [];
+    { const sx = await zip.file('xl/sharedStrings.xml').async('string'); const re = /<si>([\s\S]*?)<\/si>/g; let m;
+      while((m = re.exec(sx))){ let t = ''; m[1].replace(/<t[^>]*>([^<]*)<\/t>/g, (a, b) => { t += b; return a; }); shared.push(unesc(t)); } }
+    const cellsOf = (rowXml) => {
+      const out = [];
+      for(const m of rowXml.matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){
+        const body = m[3] || '', t = (/ t="(\w+)"/.exec(m[2]) || [])[1], sty = (/ s="(\d+)"/.exec(m[2]) || [])[1];
+        let v = (/<v>([^<]*)<\/v>/.exec(body) || [])[1];
+        if(t === 's' && v != null) v = shared[+v]; else if(t === 'inlineStr'){ v = ''; body.replace(/<t[^>]*>([^<]*)<\/t>/g, (a, b) => { v += b; return a; }); v = unesc(v); } else if(v != null) v = unesc(v);
+        out.push({ col: colIndex(m[1]), v: v == null ? '' : v, s: sty });
+      }
+      return out;
+    };
+    let xml = await zip.file('xl/worksheets/sheet1.xml').async('string');
+    const rowRe = /<row r="(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g;
+    let codeRow = 0, codeCells = [], sample = [];
+    const rowsXml = [...xml.matchAll(rowRe)];
+    for(const m of rowsXml){
+      const cs = cellsOf(m[2] || '');
+      if(!codeRow && cs.some(c => c.v === 'oscis-A')){ codeRow = +m[1]; codeCells = cs.filter(c => /-A$/.test(c.v)); }
+      else if(codeRow && +m[1] === codeRow + 1) sample = cs;
+    }
+    if(!codeRow) throw new Error('V šabloně Vemy chybí řádek se zkratkami sloupců (oscis-A…).');
+    const codes = codeCells.map(c => c.v.replace(/-A$/, '')), cols = codeCells.map(c => c.col);
+    // metadata (typ, délka) z listu Metadata
+    const meta = {};
+    { const mx = await zip.file('xl/worksheets/sheet3.xml').async('string');
+      for(const m of mx.matchAll(/<row r="(\d+)"[^>]*?>([\s\S]*?)<\/row>/g)){
+        if(m[1] === '1') continue;
+        const cs = cellsOf(m[2]), by = {}; cs.forEach(c => { by[c.col] = c.v; });
+        if(by[2]) meta[by[2]] = { typpol: +by[4], rozsah: +by[5], desmist: +by[6] };
+      } }
+    const rows = makeRows(codes, meta);
+
+    // vlastní styl pro data (dd.mm.rrrr) – šablony ho nemusí mít
+    let st = await zip.file('xl/styles.xml').async('string');
+    if(/<numFmts /.test(st)) st = st.replace(/<numFmts count="(\d+)"([^>]*)>/, (m, n, a) => '<numFmts count="' + (+n + 1) + '"' + a + '>').replace('</numFmts>', '<numFmt numFmtId="199" formatCode="dd\\.mm\\.yyyy"/></numFmts>');
+    else st = st.replace(/(<styleSheet[^>]*>)/, '$1<numFmts count="1"><numFmt numFmtId="199" formatCode="dd\\.mm\\.yyyy"/></numFmts>');
+    const cx = /<cellXfs count="(\d+)"[^>]*>/.exec(st), dateXf = +cx[1];
+    st = st.replace(/<cellXfs count="\d+"/, '<cellXfs count="' + (dateXf + 1) + '"').replace('</cellXfs>', '<xf numFmtId="199" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>');
+    zip.file('xl/styles.xml', st);
+
+    const sampleStyle = {}; sample.forEach(c => { if(c.s != null) sampleStyle[c.col] = c.s; });
+    const colStyle = {};
+    for(const m of xml.matchAll(/<col min="(\d+)" max="(\d+)"[^>]*?style="(\d+)"/g)) for(let c = +m[1]; c <= +m[2]; c++) colStyle[c] = m[3];
+    const out = rows.map((r, i) => {
+      const rn = codeRow + 1 + i;
+      let cells = '';
+      r.forEach((v, ci) => {
+        if(v === '' || v == null) return;
+        const col = cols[ci], ref = colLetters(col) + rn;
+        const sid = v instanceof Date ? dateXf : (sampleStyle[col] != null ? sampleStyle[col] : colStyle[col]);
+        const s = sid != null ? ' s="' + sid + '"' : '';
+        if(v instanceof Date) cells += '<c r="' + ref + '"' + s + '><v>' + (Math.round(v.getTime() / 86400000) + 25569) + '</v></c>';
+        else if(typeof v === 'number') cells += '<c r="' + ref + '"' + s + '><v>' + v + '</v></c>';
+        else cells += '<c r="' + ref + '"' + s + ' t="inlineStr"><is><t xml:space="preserve">' + xmlText(v) + '</t></is></c>';
+      });
+      return '<row r="' + rn + '">' + cells + '</row>';
+    }).join('');
+    // vzorové řádky pod záhlavím pryč, naše data na jejich místo
+    xml = xml.replace(/<sheetData>([\s\S]*?)<\/sheetData>/, (m, body) => '<sheetData>' + body.replace(rowRe, (rm, n) => +n <= codeRow ? rm : '') + out + '</sheetData>')
+             .replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:' + colLetters(Math.max(...cols)) + (codeRow + Math.max(rows.length, 1)) + '"/>')
+             .replace(/<sortState[\s\S]*?<\/sortState>/, '')
+             .replace(/<mergeCells[\s\S]*?<\/mergeCells>/, '').replace(/<conditionalFormatting[\s\S]*?<\/conditionalFormatting>/g, '');
+    xml = xml.replace(/<sheetView /, ' <sheetView '.trim() + ' ');
+    if(!/tabSelected="1"/.test(xml)) xml = xml.replace(/<sheetView /, '<sheetView tabSelected="1" ');
+    zip.file('xl/worksheets/sheet1.xml', xml);
+    let wbx = await zip.file('xl/workbook.xml').async('string');
+    zip.file('xl/workbook.xml', wbx.replace(/activeTab="\d+"/, 'activeTab="0"'));
+    for(const n of ['xl/worksheets/sheet3.xml']){
+      const f = zip.file(n); if(!f) continue;
+      const t = await f.async('string');
+      if(t.indexOf(' tabSelected="1"') > -1 && t.indexOf(' tabSelected="1"') < 4000) zip.file(n, t.replace(' tabSelected="1"', ''));
+    }
+    return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE', compressionOptions: { level: 1 } });
+  }
+
+  window.DocGen = { init(o){ ver = (o && o.version) || ''; }, fillTemplate, inspectTemplate, docxToPdf, zipFiles, buildVemaXlsx, buildVemaSatellite, DOCX_MIME };
 })();

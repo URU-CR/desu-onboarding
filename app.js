@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-11-26.3';
+const APP_VERSION = '2026-11-30.1';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -456,16 +456,17 @@ const PERSONAL_SECTIONS = [
     {id:'studuje', label:'Soustavně studuje', type:'select', options:['','Ano','Ne']},
     {id:'danove_zvyhodneni', label:'Uplatňuji na toto dítě daňové zvýhodnění', essential:true, type:'select', options:['','Ne','Ano']},
     {id:'ztpp', label:'Dítě je držitel průkazu ZTP/P', essential:true, type:'select', options:['','Ne','Ano']},
-    {id:'bydliste', label:'Bydliště (jen pokud nezaopatřené dítě žije jinde)', full:true},
+    {id:'bydliste', label:'Bydliště (jen pokud nezaopatřené dítě žije jinde) – ulice č., PSČ obec', full:true, placeholder:'např. Pod Stráží 190, 664 52 Sokolnice'},
   ]},
   { id:'vzdelani', label:'Vzdělání', navLabel:'Vzdělání', owner:'employee', fields:[
+    {id:'rok_zahajeni', label:'Rok zahájení studia', essential:true, digits:true, maxlength:4, placeholder:'např. 2005'},
     {id:'rok_ukonceni', label:'Rok ukončení studia', essential:true, validate:'yearUkonceni'},
     {id:'stupen_vzdelani', label:'Nejvyšší dosažené vzdělání', essential:true, type:'select', options:['','Základní','Střední bez maturity','Střední s maturitou','Vyšší odborné','Vysokoškolské — bakalářské','Vysokoškolské — magisterské','Vysokoškolské — doktorské'], essential:true},
-    {id:'obor', label:'Obor', essential:true},
+    {id:'obor', label:'Obor (vyberte z nabídky, jinak napište vlastními slovy)', essential:true, datalist:'obor_vzdelani', autocomplete:'off'},
     {id:'ziskany_titul', label:'Získaný titul'},
     {id:'skola', label:'Název školy', essential:true},
     {id:'sidlo_skoly', label:'Sídlo školy'},
-    {id:'druh_zkousky', label:'Druh zkoušky (maturita, státní zkouška, certifikát…)'},
+    {id:'druh_zkousky', label:'Druh zkoušky (maturita, státní zkouška, certifikát…)', datalist:'druh_zkousky', autocomplete:'off'},
   ]},
   { id:'praxe', label:'Praxe, započitatelné doby a ZOZ', navLabel:'Praxe a ZOZ', owner:'employee', itemLabel:'Období', type:'repeat', optional:true, addLabel:'+ Přidat období',
     emptyHint:'Pokud žádnou praxi ani započitatelnou dobu nemáte (např. absolvent), tento krok prostě přeskočte.',
@@ -477,9 +478,9 @@ const PERSONAL_SECTIONS = [
     {id:'druh', label:'Druh období', type:'select', default:'Zaměstnání', options:['Zaměstnání','Vojenská služba','Mateřská dovolená','Rodičovská dovolená','Evidence na úřadu práce','Podnikání (OSVČ)','Jiná započitatelná doba'], full:true},
     {id:'od', label:'Od', type:'date'},
     {id:'do', label:'Do', type:'date', validate:'praxeDo'},
-    {id:'organizace', label:'Organizace / instituce', placeholder:'zaměstnavatel, vojenský útvar, úřad práce…'},
-    {id:'sidlo', label:'Sídlo organizace'},
-    {id:'pracovni_zarazeni', label:'Pracovní zařazení / vykonávaná činnost', full:true, placeholder:'u mateřské a rodičovské dovolené nevyplňujte'},
+    {id:'organizace', label:'Organizace / instituce', placeholder:'zaměstnavatel, vojenský útvar, úřad práce…', maxlength:100},
+    {id:'sidlo', label:'Sídlo organizace (stačí obec)', placeholder:'např. Brno', maxlength:35},
+    {id:'pracovni_zarazeni', label:'Pracovní zařazení / vykonávaná činnost (stručně, nejvýše 30 znaků)', full:true, placeholder:'např. referent; u mateřské a rodičovské dovolené nevyplňujte', maxlength:30},
   ]},
   { id:'jazyky', label:'Jazykové znalosti', navLabel:'Jazyky', owner:'employee', itemLabel:'Jazyk', type:'repeat', optional:true, addLabel:'+ Přidat jazyk', fields:[
     {id:'jazyk', label:'Jazyk', datalist:'jazyky'},
@@ -975,7 +976,7 @@ function fieldMarkup(f, value, disabled, attrName, attrValue){
   const acKind = f.bankList ? 'bank' : f.insuranceList ? 'insurance' : f.datalist ? f.datalist : '';
   const acAttr = acKind ? `data-autocomplete="${acKind}"` : '';
   const autocompleteAttr = f.autocomplete ? `autocomplete="${esc(f.autocomplete)}"` : (acKind ? 'autocomplete="off"' : '');
-  const digitsAttr = f.validate === 'rodneCislo' ? 'data-digits-only inputmode="numeric" maxlength="10"' : f.digits ? 'data-digits-only inputmode="numeric" maxlength="10"' : '';   // rodné číslo jen číslice, bez lomítka
+  const digitsAttr = f.validate === 'rodneCislo' ? 'data-digits-only inputmode="numeric" maxlength="10"' : f.digits ? `data-digits-only inputmode="numeric" maxlength="${f.maxlength || 10}"` : (f.maxlength ? `maxlength="${f.maxlength}"` : '');   // rodné číslo jen číslice, bez lomítka
   return `<input type="${f.type||'text'}" ${attr}="${esc(av)}" value="${esc(val)}" placeholder="${esc(f.placeholder||'')}" ${acAttr} ${autocompleteAttr} ${digitsAttr} ${dis}>`;
 }
 function dateInputHtml(val, dis, attr, av){
@@ -1014,6 +1015,7 @@ function autocompleteItemsFor(kind){
   if(kind === 'insurance') return INSURANCE_CODES.map(([code,name]) => ({value: `${code} — ${name}`, display: code, sub: name}));
   if(kind === 'utvar') return departmentList().filter(Boolean).map(n => ({value: n, display: departmentCode(n) || '—', sub: n}));
   if(kind === 'obec' || kind === 'okres') return placeItemsFor(kind);
+  if(kind === 'obor_vzdelani'){ if(!VEMA_DATA) return null; return VEMA_DATA.cis.obory_vzdelani.filter(([c]) => c !== '0').map(([c, n]) => ({ value: n, display: n, sub: c })); }
   return (DATALIST_OPTIONS[kind] || []).map(v => ({value: v, display: v, sub: null}));
 }
 // Obce a okresy z číselníku Vemy (načtou se při prvním použití); do pole lze psát i volný text, nabídka jen napovídá.
@@ -1269,6 +1271,7 @@ const INSURANCE_CODES = [
 
 const DATALIST_OPTIONS = {
   zeme: ['Česká republika','Slovensko','Německo','Rakousko','Polsko','Ukrajina','Maďarsko','Francie','Itálie','Španělsko','Spojené království','Nizozemsko','Belgie','Švýcarsko','Rumunsko','Bulharsko','Chorvatsko','Slovinsko','Rusko','Vietnam','Spojené státy americké'],
+  druh_zkousky: ['Maturitní zkouška','Státní závěrečná zkouška','Závěrečná zkouška (výuční list)','Absolutorium','Státní rigorózní zkouška','Obhajoba disertační práce','Bez závěrečné zkoušky'],
   jazyky: ['Angličtina','Němčina','Francouzština','Španělština','Ruština','Italština','Polština','Slovenština','Ukrajinština','Portugalština','Čínština','Japonština','Arabština'],
 };
 
@@ -5260,52 +5263,149 @@ function vemaPlaceCodes(p){ return vemaPlaceLookup(p.misto_narozeni, p.okres_nar
 // Okres/obec pracoviště: z Nastavení → Adresy pracovišť; když tam obec chybí, zkusí se název pracoviště (např. „Olomouc“) jako název obce
 function vemaWorkplaceCodes(p){ const w = workplaceLocation(p.pracoviste); return vemaPlaceLookup(w.obec || p.pracoviste, w.okres); }
 
+// ---- Pomocné funkce pro satelitní tabulky (podle připomínek Vemy: čísla jen číslice, adresa po částech, dodržet délky polí) ----
+// Adresa → ulice / číslo popisné (jen číslo) / číslo orientační. Texty „č. ev.“, „č.p.“, „č.e.“ se odstraní, „249/3“ se rozdělí.
+const CP_PREFIX = /^\s*(?:č(?:íslo)?\.?\s*(?:p|e|ev|o)?\.?\s*|čp\.?\s*|ev\.?\s*č\.?\s*)/i;
+function vemaAddressParts(ulice, cp, co){
+  ulice = String(ulice || '').trim(); cp = String(cp || '').trim().replace(CP_PREFIX, ''); co = String(co || '').trim().replace(CP_PREFIX, '');
+  // číslo domu připsané v ulici („Bystrc č.e. 77“, „Nová 12/3“) se z ulice vyjme
+  const tail = /[\s,]*(?:(?:č(?:íslo)?\.?\s*(?:p|e|ev|o)?\.?|čp\.?|ev\.?\s*č\.?)\s*)?(\d+)\s*(?:\/\s*(\d+[A-Za-z]?))?\s*$/i.exec(ulice);
+  const hasLabel = /(?:č(?:íslo)?\.?\s*(?:p|e|ev|o)?\.?|čp\.?|ev\.?\s*č\.?)\s*\d+\s*(?:\/\s*\d+[A-Za-z]?)?\s*$/i.test(ulice);
+  if(tail && ulice.replace(tail[0], '').trim() && (hasLabel || !cp || tail[1] === cp.split('/')[0])){
+    ulice = ulice.replace(tail[0], '').trim();
+    if(!cp){ cp = tail[1]; if(!co && tail[2]) co = tail[2]; }
+  }
+  if(cp.includes('/')){ const [a, b] = cp.split('/'); cp = a.trim(); if(!co) co = b.trim(); }
+  const num = /\d+/.exec(cp);
+  return { ulice, cp: num ? num[0] : '', co };
+}
+// Z adresy napsané v jednom řádku („Pod Stráží 190, 664 52 Sokolnice“) → { ulice, cp, co, psc, obec }; nejde-li to, vrací null
+function vemaParseAddressLine(txt){
+  const t = String(txt || '').trim();
+  let m = /^(.*?)[,\s]+(\d{3}\s?\d{2})\s+(.+)$/.exec(t);
+  let street, psc = '', obec;
+  if(m){ street = m[1]; psc = m[2].replace(/\s/g, ''); obec = m[3]; }
+  else { m = /^(.*\d[^,]*),\s*([^,\d]+)$/.exec(t); if(!m) return null; street = m[1]; obec = m[2]; }
+  const a = vemaAddressParts(street, '', '');
+  if(!a.cp || !obec.trim()) return null;
+  return { ulice: a.ulice, cp: a.cp, co: a.co, psc, obec: obec.trim() };
+}
+// Obec ze sídla organizace / školy („Jakubské nám. 3, 602 00 Brno“ → „Brno“) – číselník ve Vemě chce jen název obce
+function vemaMunicipality(txt){
+  let t = String(txt || '').replace(/\([^)]*\)/g, ' ').replace(/,?\s*(?:Czech Republic|Česká republika|ČR)\s*$/i, '').replace(/\b\d{3}\s?\d{2}\b/g, ' ');
+  const segs = t.split(',').map(x => x.replace(/\s+\d+(?:\s*\/\s*\d+[A-Za-z]?)?\.?\s*$/, '').replace(/\s+/g, ' ').trim()).filter(x => /[A-Za-zÀ-ž]/.test(x));
+  return segs.length ? segs[segs.length - 1] : '';
+}
+// Zkrácení textu na délku pole (nejdřív bez závorek, pak na hranici slova)
+function vemaShorten(txt, max){
+  let t = String(txt == null ? '' : txt).replace(/\s+/g, ' ').trim();
+  if(t.length <= max) return t;
+  const noPar = t.replace(/\s*\([^)]*\)/g, '').trim();
+  if(noPar && noPar.length <= max) return noPar;
+  t = noPar || t;
+  let cut = t.slice(0, max + 1), i = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('/'), cut.lastIndexOf(','));
+  cut = (i > max * 0.5 ? t.slice(0, i) : t.slice(0, max));
+  return cut.replace(/[\s,;:\/\-–]+$/, '').replace(/\s+(?:a|v|ve|na|pro|při|u|k|do|z|s|se)$/i, '');
+}
+// Číslo oboru vzdělání (číselník tobvz): kód zapsaný přímo („6208“, „6208 – …“) nebo název z číselníku
+function vemaOborVzdCode(txt){
+  const t = String(txt || '').trim();
+  if(!t || !VEMA_DATA) return '';
+  const m = /^(\d{1,5})(?:\s*[–—-].*)?$/.exec(t);
+  if(m && VEMA_DATA.cis.obory_vzdelani.some(([c]) => c === String(+m[1]))) return String(+m[1]);
+  return vemaLookupCode('obory_vzdelani', t);
+}
+// Druh závěrečné zkoušky: číselník tdruzzk v šablonách Vemy chybí → kódy se doplní, až je Vema dodá (klíč = normalizovaný název z dotazníku)
+const DRUH_ZKOUSKY_KODY = {};
+function vemaExamCode(txt){ return DRUH_ZKOUSKY_KODY[normTxt(txt)] || ''; }
+
 const SATELLITE_TABLES = [
   {
-    name: 'Adresy',
-    header: ['oscis-A','adrcis-A','ucel-A','prij-A','ulice-A','cp-A','co-A','obec-A','psc-A','posta-A','stat-A','telefon-A','indadr-A'],
-    rows(oscis, p){
-      return [[oscis, '1', 'Trvalá', '', p.trvale_ulice, p.trvale_cp, p.trvale_co, p.trvale_obec, p.trvale_psc, '', countryCode(p.trvale_stat), p.telefon_soukromy, '']];
+    name: 'Adresy', file: 'Adresy',
+    rows(oscis, p, warn){
+      const a = vemaAddressParts(p.trvale_ulice, p.trvale_cp, p.trvale_co);
+      if(p.trvale_cp && !a.cp) warn(`číslo popisné „${p.trvale_cp}“ v trvalé adrese neobsahuje číslo – sloupec cp zůstal prázdný.`);
+      const rows = [{ oscis, adrcis: '1', ucel: 'Trvalé', ulice: a.ulice, cp: a.cp, co: a.co, obec: p.trvale_obec, psc: String(p.trvale_psc || '').replace(/\s/g, ''), stat: countryCode(p.trvale_stat), telefon: p.telefon_soukromy }];
+      // dítě, které žije jinde, má vlastní adresu (číslo adresy se pak uvede v tabulce Děti)
+      (p.deti || []).forEach(d => {
+        const k = vemaChildAddressNo(p, d); if(!k || k === 1) return;
+        const c = vemaParseAddressLine(d.bydliste);
+        rows.push({ oscis, adrcis: String(k), ucel: 'Ostatní', prij: `${d.jmeno || ''} ${d.prijmeni || ''}`.trim(), ulice: c.ulice, cp: c.cp, co: c.co, obec: c.obec, psc: c.psc, stat: '203' });
+      });
+      return rows;
     }
   },
   {
-    name: 'Bankovni_ucty',
-    header: ['oscis-A','cban-A','ucet-A','smer-A','kodsp-A','vsymb-A','ksymb-A','ssymb-A','funkce-A'],
+    name: 'Bankovni_ucty', file: 'Bankovni_ucty',
     rows(oscis, p){
       if(!p.cislo_uctu) return [];
-      return [[oscis, '1', p.cislo_uctu, p.kod_banky, '', '', '', '', '1']];
+      return [{ oscis, cban: '1', ucet: p.cislo_uctu, smer: p.kod_banky }];
     }
   },
   {
-    name: 'Deti',
-    header: ['oscis-A','zapl-A','detid-A','prijmdd-A','jmenodd-A','rocisd-A','rprna-A','pohld-A','mistnd-A','adrbd-A','vyzos-A','vyzosko-A','ztpp-A','ztppko-A'],
-    rows(oscis, p){
-      return (p.deti||[]).map((d,i) => [oscis, p.datum_nastupu, String(i+1), d.prijmeni, d.jmeno, rcDigits(d.rodne_cislo), d.datum_narozeni, '', d.bydliste, '', ynCode(d.danove_zvyhodneni), '', ynCode(d.ztpp), '']);
+    name: 'Deti', file: 'Deti',
+    rows(oscis, p, warn){
+      const claimed = (p.deti || []).map((d, i) => ({ d, i })).filter(x => x.d.danove_zvyhodneni === 'Ano')
+        .sort((a, b) => String(vemaChildBirth(a.d) || '9999').localeCompare(String(vemaChildBirth(b.d) || '9999')) || a.i - b.i);
+      return (p.deti || []).map((d, i) => {
+        const rc = rcDigits(d.rodne_cislo), mm = +rc.slice(2, 4);
+        const rank = claimed.findIndex(x => x.d === d) + 1;
+        const k = vemaChildAddressNo(p, d);
+        if(d.bydliste && !k) warn(`bydliště dítěte „${d.bydliste}“ není adresa (ulice č., PSČ obec) – do Vemy se nepřenáší.`);
+        return { oscis, zapl: p.datum_nastupu, detid: String(i + 1), prijmdd: d.prijmeni, jmenodd: d.jmeno, rocisd: rc, rprna: vemaChildBirth(d),
+          pohld: rc.length >= 4 ? (mm > 50 ? '1' : '0') : '', adrbd: k ? String(k) : '1', vyzos: rank ? String(Math.min(rank, 3)) : '0', ztpp: ynCode(d.ztpp) || '0' };
+      });
     }
   },
   {
-    name: 'Vzdelani',
-    header: ['oscis-A','rokz-A','roku-A','stupen-A','obor-A','skola-A','sidlo-A','druhzk-A'],
-    rows(oscis, p){
+    name: 'Vzdelani', file: 'Vzdelani',
+    rows(oscis, p, warn){
       if(!p.skola && !p.stupen_vzdelani) return [];
-      return [[oscis, p.datum_zahajeni_vzdelani || p.rok_zahajeni, p.datum_ukonceni_vzdelani || p.rok_ukonceni, p.stupen_vzdelani, p.obor, p.skola, p.sidlo_skoly, p.druh_zkousky]];
+      const yr = v => /^\d{4}$/.test(String(v || '').trim()) ? String(v).trim() : '';
+      const od = p.datum_zahajeni_vzdelani || (yr(p.rok_zahajeni) ? yr(p.rok_zahajeni) + '-09-01' : '');
+      const doo = p.datum_ukonceni_vzdelani || (yr(p.rok_ukonceni) ? yr(p.rok_ukonceni) + '-06-30' : '');
+      if(!od) warn('chybí rok zahájení studia (sloupec rokz je povinný) – doplňte ho ve spisu.');
+      else if(!p.datum_zahajeni_vzdelani) warn(`v dotazníku je jen rok zahájení studia (${p.rok_zahajeni}) – do Vemy dáno 1. 9. ${p.rok_zahajeni}, upravte podle skutečnosti.`);
+      if(doo && !p.datum_ukonceni_vzdelani) warn(`v dotazníku je jen rok ukončení studia (${p.rok_ukonceni}) – do Vemy dáno 30. 6. ${p.rok_ukonceni}, upravte podle skutečnosti.`);
+      const obor = vemaOborVzdCode(p.obor);
+      if(p.obor && !obor) warn(`obor „${p.obor}“ není v číselníku oborů vzdělání (tobvz) – sloupec obor zůstal prázdný, vyberte jej z nabídky ve spisu.`);
+      const druh = vemaExamCode(p.druh_zkousky);
+      if(p.druh_zkousky && !druh) warn(`druh zkoušky „${p.druh_zkousky}“ nemá kód (číselník tdruzzk není v šabloně Vzdělání) – sloupec druhzk zůstal prázdný.`);
+      return [{ oscis, rokz: od, roku: doo, stupen: EDU_LEVEL_CODES[p.stupen_vzdelani] || '', obor, skola: p.skola, sidlo: vemaMunicipality(p.sidlo_skoly),
+        skolak: vemaLookupCode('skoly', p.skola), obork: vemaLookupCode('obory_kody', p.obor), druhzk: druh, ruvzdel: doo ? '1' : '' }];
     }
   },
   {
-    name: 'Predchozi_zamestnani',
-    header: ['oscis-A','zamod-A','zamdo-A','zamorg-A','sidorg-A','zamvykz-A'],
-    rows(oscis, p){
-      return (p.praxe||[]).map(x => [oscis, x.od, x.do, x.organizace || (x.druh && x.druh !== 'Zaměstnání' ? x.druh : ''), x.sidlo, x.pracovni_zarazeni || (x.druh && x.druh !== 'Zaměstnání' && x.organizace ? x.druh : '')]);
+    name: 'Predchozi_zamestnani', file: 'Predchozi_zamestnani',
+    rows(oscis, p, warn){
+      return (p.praxe || []).map(x => {
+        const org = x.organizace || (x.druh && x.druh !== 'Zaměstnání' ? x.druh : '');
+        const vyk = x.pracovni_zarazeni || (x.druh && x.druh !== 'Zaměstnání' && x.organizace ? x.druh : '');
+        const sidlo = vemaMunicipality(x.sidlo), vykShort = vemaShorten(vyk, 30);
+        if(vykShort !== vyk) warn(`vykonávané zaměstnání „${vyk}“ je delší než 30 znaků – zkráceno na „${vykShort}“.`);
+        return { oscis, zamod: x.od, zamdo: x.do, zamorg: org, sidorg: sidlo, zamvykz: vykShort };
+      });
     }
   },
   {
-    name: 'Znalosti_jazyky',
-    header: ['oscis-A','znnaz-A','znstup-A','znzkou-A','popis-A'],
-    rows(oscis, p){
-      return (p.jazyky||[]).map(j => [oscis, j.jazyk, j.stupen_znalosti, j.stupen_osvedceni, j.pouzivani]);
+    name: 'Znalosti_jazyky', file: 'Znalosti_jazyky',
+    rows(oscis, p, warn){
+      const rows = (p.jazyky || []).map(j => ({ oscis, zntyp: '1', znod: p.datum_nastupu, znnaz: j.jazyk,
+        popis: [j.stupen_znalosti, j.stupen_osvedceni, j.pouzivani].filter(Boolean).join('; '), vysloz: '0' }));
+      if(rows.length) warn('jazykové znalosti: sloupce zndruh, znskala, znstup a znzkou zůstaly prázdné (číselníky tdruznal a tdrunzk nejsou v šabloně Znalosti, úroveň A1–C2 nemá ve Vemě protějšek) – úroveň je v popisu znalosti.');
+      return rows;
     }
   },
 ];
+// Datum narození dítěte (z dotazníku, jinak z rodného čísla) a číslo adresy dítěte (1 = adresa zaměstnance, 2+ = vlastní adresa dítěte)
+function vemaChildBirth(d){ return d.datum_narozeni || birthDateFromRC(d.rodne_cislo) || ''; }
+function vemaChildAddressNo(p, d){
+  if(!d.bydliste || !String(d.bydliste).trim()) return 1;
+  if(!vemaParseAddressLine(d.bydliste)) return 0;
+  let n = 1;
+  for(const c of (p.deti || [])){ if(c.bydliste && String(c.bydliste).trim() && vemaParseAddressLine(c.bydliste)){ n++; if(c === d) return n; } }
+  return 0;
+}
 
 // Datum v ostatních tabulkách pro Vemu: skutečné datum zobrazené jako DD.MM.RRRR. Hodnoty, které nejsou datum (např. samotný rok), se nemění.
 function rcDigits(v){ return String(v == null ? '' : v).replace(/\D/g, ''); }   // rodné číslo do Vemy vždy jen číslice
@@ -5381,14 +5481,34 @@ async function generateVemaExport(ids){
     }
   });
 
-  // satelitní tabulky
+  // satelitní tabulky – data se zapisují do importních šablon Vemy (data/sablony), aby zůstala metadata a číselníky; délky polí a typy hlídají Metadata šablony
   SATELLITE_TABLES.forEach(def => {
-    const rows = [];
+    const objs = [];
     records.forEach(({record}) => {
-      const oscis = record.personal.osobni_cislo || '';
-      def.rows(oscis, record.personal).forEach(r => rows.push(r.map(vemaDate)));
+      const p = record.personal, who = `${p.prijmeni || ''} ${p.jmeno || ''}`.trim();
+      def.rows(p.osobni_cislo || '', p, msg => warnings.push(`${who} (${def.name}): ${msg}`)).forEach(o => objs.push({ o, who }));
     });
-    tables.push({ name: def.name, header: def.header, rows });
+    tables.push({
+      name: def.name,
+      async buildXlsx(){
+        const r = await fetch('data/sablony/' + def.file + '.xlsx?v=' + encodeURIComponent(APP_VERSION));
+        if(!r.ok) throw new Error('Šablona importní tabulky Vemy (data/sablony/' + def.file + '.xlsx) se nepodařila načíst.');
+        DocGen.init({ version: APP_VERSION });
+        return DocGen.buildVemaSatellite(await r.arrayBuffer(), (codes, meta) => objs.map(({o, who}) => codes.map(code => {
+          let v = o[code]; if(v == null || v === '') return '';
+          const m = meta[code] || { typpol: 3, rozsah: 0 };
+          if(typeof v === 'string') v = v.replace(/\s+/g, ' ').trim();
+          if(m.typpol === 3 && m.rozsah && String(v).length > m.rozsah){
+            const cut = vemaShorten(v, m.rozsah);
+            warnings.push(`${who} (${def.name}): hodnota „${v}“ ve sloupci ${code} je delší než ${m.rozsah} znaků – zkráceno na „${cut}“.`);
+            v = cut;
+          }
+          const t = vemaTyped(vemaDate(v), m);
+          if([0, 2, 7].includes(m.typpol) && typeof t !== 'number'){ warnings.push(`${who} (${def.name}): hodnota „${v}“ ve sloupci ${code} není číslo – sloupec zůstal prázdný.`); return ''; }
+          return t;
+        })));
+      }
+    });
   });
 
   // číselníky (pro kontrolu ve Vemě)
@@ -6725,9 +6845,9 @@ const HELP_EMP = [
   ['🪪','Základní údaje','Jméno, příjmení, tituly, rodné číslo <b>jen číslicemi, bez lomítka</b> (např. 9001011234; lomítko ani jiné znaky se do pole nedají zapsat – platí i u dětí a manžela/manželky), místo narození a státní příslušnost. Název obce narození začněte psát – nabídne se obec z číselníku (u stejnojmenných obcí je vidět okres) a po výběru se doplní i okres narození. Obec pište správně s diakritikou (Vyškov × Výškov jsou dvě různé obce). Existuje-li obcí stejného názvu více (např. Lhota), vyberte ji z nabídky, kde je vidět okres, nebo vyplňte okres narození – aplikace to připomene. Když obec v nabídce nenajdete, napište ji normálně sami. Datum narození se z rodného čísla doplní samo a aplikace ho zkontroluje.'],
   ['🏠','Bydliště a kontakt','Trvalé bydliště, soukromý telefon a e-mail. Máte-li trvalé bydliště <b>mimo ČR</b>, vyberte u pole Stát příslušný stát – pole Kraj se pak změní na volitelný „Kraj / region“, který vyplníte volným textem, a PSČ se nekontroluje podle českého formátu. Doručovací adresu vyplňte jen tehdy, pokud je jiná než trvalá. Kontakt pro mimořádnou událost je doplňkový (koho zavolat, kdyby se vám něco stalo).'],
   ['🏦','Pojišťovna a účet','Zdravotní pojišťovnu vyberte ze seznamu (zkratku jako VZP nebo ZPMV 211 aplikace sama převede na správný kód). <b>Nahrajte kartičku pojišťovny</b> (povinné): tlačítkem <b>📷 Vyfotit kamerou</b> ji vyfotíte kamerou počítače (prohlížeč se zeptá na povolení kamery): přiložte kartičku stranou s údaji do rámečku a držte ji klidně – aplikace ji sama rozpozná, vyfotí a ořízne (kdyby to nešlo, použijte <b>Vyfotit hned</b>). Nebo <b>📎 Nahrát soubor</b> / přetažením vložíte hotovou fotografii či sken (JPG, PNG, PDF). Fotografie se před odesláním zmenší. Nahraný soubor můžete tlačítkem <b>Smazat</b> nahradit jiným. Číslo účtu zadejte bez lomítka a kódu banky, kód banky vyplňte zvlášť (např. 0100). Po zadání čísla účtu se zobrazí tři souhlasy se zasíláním platu, cestovních náhrad a příspěvku na stravování na tento účet.'],
-  ['👪','Rodina a děti','Rodinný stav je povinný. Krok <b>Děti</b> je doplňkový – pokud děti nemáte, jen pokračujte dál. Další dítě přidáte tlačítkem <b>+ Přidat dítě</b>. U každého přidaného dítěte je <b>rodné číslo povinné</b> (jen číslice, bez lomítka). Omylem přidané dítě zrušíte tlačítkem <b>✕ Zrušit / odebrat</b>.'],
-  ['🎓','Vzdělání','Povinné jsou: <b>nejvyšší dosažené vzdělání, obor, název školy a rok ukončení studia</b>. Sídlo školy, získaný titul a druh zkoušky jsou nepovinné.'],
-  ['💼','Praxe a ZOZ','Krok je <b>nepovinný</b> – pokud praxi nemáte (např. absolvent), přeskočte ho. Uvádějte <b>přesná data</b> (den.měsíc.rok): předchozí zaměstnání, ale i <b>vojenskou službu, mateřskou a rodičovskou dovolenou, evidenci na úřadu práce</b> a další započitatelné doby – u každého období vyberte jeho <b>druh</b>. Nesprávné údaje mohou vést k zařazení do nižšího platového stupně. Další období přidáte tlačítkem <b>+ Přidat období</b> (datum „Od“ se předvyplní dnem po konci předchozího období, můžete ho přepsat – období by na sebe měla navazovat); omylem přidanou položku zrušíte tlačítkem <b>✕ Zrušit / odebrat</b> (úplně prázdné položky se při pohybu v dotazníku odstraní samy). Dole můžete nahrát sken <b>osvědčení o zkoušce odborné způsobilosti (ZOZ)</b> (tlačítko <b>+ Přidat ZOZ</b>, lze více osvědčení) – může se uznat jako část praxe.'],
+  ['👪','Rodina a děti','Rodinný stav je povinný. Krok <b>Děti</b> je doplňkový – pokud děti nemáte, jen pokračujte dál. Další dítě přidáte tlačítkem <b>+ Přidat dítě</b>. U každého přidaného dítěte je <b>rodné číslo povinné</b> (jen číslice, bez lomítka). Pole <b>Bydliště</b> vyplňujte jen tehdy, když dítě žije jinde než vy, a to jako adresu ve tvaru „ulice č., PSČ obec“ (např. Pod Stráží 190, 664 52 Sokolnice) – žádné poznámky. Omylem přidané dítě zrušíte tlačítkem <b>✕ Zrušit / odebrat</b>.'],
+  ['🎓','Vzdělání','Povinné jsou: <b>nejvyšší dosažené vzdělání, obor, název školy a rok zahájení i ukončení studia</b> (čtyřmístné roky, např. 2005). Obor začněte psát a <b>vyberte z nabídky</b> – personální systém používá pevný číselník oborů; není-li váš obor v nabídce, vyberte nejbližší (nebo ho napište vlastními slovy a personální oddělení doplní). Sídlo školy (stačí obec), získaný titul a druh zkoušky (nabídne se maturita, státní zkouška…) jsou nepovinné.'],
+  ['💼','Praxe a ZOZ','Krok je <b>nepovinný</b> – pokud praxi nemáte (např. absolvent), přeskočte ho. Uvádějte <b>přesná data</b> (den.měsíc.rok): předchozí zaměstnání, ale i <b>vojenskou službu, mateřskou a rodičovskou dovolenou, evidenci na úřadu práce</b> a další započitatelné doby – u každého období vyberte jeho <b>druh</b>. Nesprávné údaje mohou vést k zařazení do nižšího platového stupně. Další období přidáte tlačítkem <b>+ Přidat období</b> (datum „Od“ se předvyplní dnem po konci předchozího období, můžete ho přepsat – období by na sebe měla navazovat); omylem přidanou položku zrušíte tlačítkem <b>✕ Zrušit / odebrat</b> (úplně prázdné položky se při pohybu v dotazníku odstraní samy). Dole můžete nahrát sken <b>osvědčení o zkoušce odborné způsobilosti (ZOZ)</b> (tlačítko <b>+ Přidat ZOZ</b>, lze více osvědčení) – může se uznat jako část praxe. <b>Pište stručně</b>: u <b>sídla organizace</b> stačí název obce (nejvýše 35 znaků – ne celá adresa), <b>vykonávané zaměstnání</b> nejvýše 30 znaků (např. „referent“, „asistent“) a název organizace nejvýše 100 znaků; delší text se do personálního systému nepřenese.'],
   ['🌍','Jazyky','Jazykové znalosti jsou doplňkové; další jazyk přidáte tlačítkem <b>+ Přidat jazyk</b>. Úroveň znalosti se vybírá podle evropské stupnice <b>A1 až C2</b> (A1 začátečník … C2 mistrovská znalost). Je-li jazyk váš <b>rodný</b>, zvolte „Rodný jazyk (rodilý mluvčí)“.'],
   ['🗂️','Další údaje','V kroku <b>Další údaje</b> jsou dodatečné údaje, které úřad ze zákona potřebuje; vyplňte je podle pokynů u polí. U otázky na <b>srážky ze mzdy stanovené soudem</b> odpovíte Ano / Ne; při Ano zvolíte, zda jde o jedno, nebo více rozhodnutí. U jednoho uvedete číslo rozhodnutí a výši srážky, u více rozhodnutí podrobnosti doplní personální oddělení.']]},
  {g:'Odeslání a kontrola',items:[
@@ -6772,7 +6892,7 @@ const HELP = [
   ['✅','Schválit údaje','Dostupné ve stavu Odesláno / Vráceno, pokud jsou vyplněna všechna povinná pole. Po schválení má spis stav Zkontrolováno.'],
   ['🙋','Co dělá zaměstnanec','Vyplní průvodce, potvrdí souhlas se zpracováním osobních údajů a odešle. Po odeslání je formulář zamčen; zaměstnanec ho může sám stáhnout zpět a opravit, pokud ho ještě nezkontrolujete.']]},
  {g:'Výstupy',items:[
-  ['📊','Generovat tabulky pro VEMU','Kód útvaru se u delšího názvu z organigramu („… / Odbor … / Oddělení …“) hledá podle posledního článku, tedy oddělení (případně odboru). Státy (narození, státní příslušnost, bydliště) se převádějí na <b>číselný kód státu</b> podle číselníku Vemy – rozpozná se zkrácený i oficiální název (Slovensko, Ukrajina, Spolková republika Německo…); stát, který nelze určit, zůstane textem a je třeba doplnit kód ručně. <b>Zdravotní pojišťovna</b> se vždy převede na číselný kód (111, 211…) i při zápisu „VZP“ nebo „ZPMV 211“; nerozpoznaná se vypíše jako upozornění. V rejstříku zaškrtněte zkontrolované spisy (výběr lze udělat hromadně v záhlaví) a použijte <b>Generovat tabulky pro VEMU</b>. Stav „Vygenerováno“ se u spisu zapamatuje; po nahrání do Vemy a kontrole tlačítkem <b>Potvrdit nahrání do Vemy</b> (vedle Generovat) přejde na „Nahráno“. Když tabulky vygenerujete znovu, stav se vrátí na „Vygenerováno“. Výsledkem je <b>ZIP s datem a časem generování v názvu</b> (např. VEMA_export_20261020-1015.zip). Hlavní soubor <b>ZHLAV.xlsx</b> vzniká přímo ze šablony Vemy (list Číselníky je zbavený osobních údajů – tabulka osobyv se jmény a rodnými čísly je z šablony odstraněna) (Zaváděcí formulář – dlouhé věty, 151 sloupců) a obsahuje všechny tři její listy (ZHLAV, Číselníky, Metadata) beze změny. V listu ZHLAV zůstávají 1. řádek (popisy sloupců), 2. řádek (názvy sloupců; <b>povinné položky jsou červeně</b>) a 3. řádek se vzorovým zaměstnancem (Kateřina Nováková) pro kontrolu; naše data začínají <b>4. řádkem</b>. Vzorový řádek je před nahráním do Vemy potřeba smazat. Formáty buněk (text, číslo, datum DD.MM.RR nebo DD.MM.RRRR) určují sloupce šablony. Útvar (číselný kód z číselníku útvarů) se zapisuje do sloupce <b>pracvz</b>. Texty z dotazníku se převádějí na číselníkové kódy Vemy: obec a okres narození (v dotazníku se obec i okres nabízejí z číselníku Vemy, lze ale psát i volný text; neúplný název, např. „Brandýs nad Labem“, se přiřadí k „Brandýs nad Labem-Stará Boleslav“) i okres a obec pracoviště (sloupce okresp, obecp; berou se z adresy pracoviště v Nastavení → Adresy pracovišť (název pracoviště je jen popis; obec a okres se tam nabízejí z číselníku), a když obec chybí, zkusí se název pracoviště jako název obce; sídlo pracoviště sidpra je úplná adresa „ulice č.p., PSČ obec“ (při prázdném nastavení název pracoviště); okres upřesní obec se stejným názvem), obor vzdělání, kód školy a oboru; stupeň vzdělání se převádí na písmenný kód. Co se nepodaří převést, zůstane prázdné a aplikace to vypíše k ručnímu doplnění. Další tabulky v ZIPu (Adresy, Bankovni_ucty, Deti, Vzdelani, Predchozi_zamestnani, Znalosti_jazyky a číselníky Ciselnik_pracovist a Ciselnik_utvaru) zůstávají samostatné soubory .xlsx. Úroveň jazyka v tabulce Znalosti_jazyky je podle stupnice A1–C2 nebo „Rodný jazyk (rodilý mluvčí)“ (starší hodnoty Základní/Střední/Odborný se převádějí na A2/B2/C1). U trvalého bydliště mimo ČR se kraj nevyplňuje z českého seznamu a PSČ se nekontroluje; kód státu se u cizích států exportuje jako text a personální ho doplní podle číselníku. Data v nich (např. narození dítěte, začátek a konec předchozího zaměstnání) jsou skutečná data ve formátu <b>DD.MM.RRRR</b>. Ve spisu (pole Odbor / oddělení) se v nabídce zobrazuje i kód útvaru a do pole lze přímo napsat kód (např. 821) nebo část názvu. Kódy útvarů jdou upravit v Nastavení → Odbory / oddělení (tlačítko <b>Doplnit podle systemizace</b> přidá chybějící útvary). Pevné hodnoty se nastavují v Nastavení. Při změně šablony Vemy se data pro export obnoví skriptem <code>tools/build_vema_data.py</code>.'],
+  ['📊','Generovat tabulky pro VEMU','Kód útvaru se u delšího názvu z organigramu („… / Odbor … / Oddělení …“) hledá podle posledního článku, tedy oddělení (případně odboru). Státy (narození, státní příslušnost, bydliště) se převádějí na <b>číselný kód státu</b> podle číselníku Vemy – rozpozná se zkrácený i oficiální název (Slovensko, Ukrajina, Spolková republika Německo…); stát, který nelze určit, zůstane textem a je třeba doplnit kód ručně. <b>Zdravotní pojišťovna</b> se vždy převede na číselný kód (111, 211…) i při zápisu „VZP“ nebo „ZPMV 211“; nerozpoznaná se vypíše jako upozornění. V rejstříku zaškrtněte zkontrolované spisy (výběr lze udělat hromadně v záhlaví) a použijte <b>Generovat tabulky pro VEMU</b>. Stav „Vygenerováno“ se u spisu zapamatuje; po nahrání do Vemy a kontrole tlačítkem <b>Potvrdit nahrání do Vemy</b> (vedle Generovat) přejde na „Nahráno“. Když tabulky vygenerujete znovu, stav se vrátí na „Vygenerováno“. Výsledkem je <b>ZIP s datem a časem generování v názvu</b> (např. VEMA_export_20261020-1015.zip). Hlavní soubor <b>ZHLAV.xlsx</b> vzniká přímo ze šablony Vemy (list Číselníky je zbavený osobních údajů – tabulka osobyv se jmény a rodnými čísly je z šablony odstraněna) (Zaváděcí formulář – dlouhé věty, 151 sloupců) a obsahuje všechny tři její listy (ZHLAV, Číselníky, Metadata) beze změny. V listu ZHLAV zůstávají 1. řádek (popisy sloupců), 2. řádek (názvy sloupců; <b>povinné položky jsou červeně</b>) a 3. řádek se vzorovým zaměstnancem (Kateřina Nováková) pro kontrolu; naše data začínají <b>4. řádkem</b>. Vzorový řádek je před nahráním do Vemy potřeba smazat. Formáty buněk (text, číslo, datum DD.MM.RR nebo DD.MM.RRRR) určují sloupce šablony. Útvar (číselný kód z číselníku útvarů) se zapisuje do sloupce <b>pracvz</b>. Texty z dotazníku se převádějí na číselníkové kódy Vemy: obec a okres narození (v dotazníku se obec i okres nabízejí z číselníku Vemy, lze ale psát i volný text; neúplný název, např. „Brandýs nad Labem“, se přiřadí k „Brandýs nad Labem-Stará Boleslav“) i okres a obec pracoviště (sloupce okresp, obecp; berou se z adresy pracoviště v Nastavení → Adresy pracovišť (název pracoviště je jen popis; obec a okres se tam nabízejí z číselníku), a když obec chybí, zkusí se název pracoviště jako název obce; sídlo pracoviště sidpra je úplná adresa „ulice č.p., PSČ obec“ (při prázdném nastavení název pracoviště); okres upřesní obec se stejným názvem), obor vzdělání, kód školy a oboru; stupeň vzdělání se převádí na písmenný kód. Co se nepodaří převést, zůstane prázdné a aplikace to vypíše k ručnímu doplnění. Také ostatní tabulky v ZIPu (<b>Adresy, Bankovni_ucty, Deti, Vzdelani, Predchozi_zamestnani, Znalosti_jazyky</b>) vznikají přímo z <b>importních šablon Vemy</b> (složka data/sablony; zůstávají v nich listy Číselníky a Metadata a záhlaví, vzorové řádky se odstraní); délky a typy polí hlídají Metadata šablony – delší text se zkrátí a aplikace to vypíše. Číselníky Ciselnik_pracovist a Ciselnik_utvaru zůstávají samostatné soubory .xlsx. <b>Adresy</b>: účel „Trvalé“, <i>číslo popisné jen číslem</i> (texty „č. ev.“, „č.p.“ a číslo domu z ulice se odstraní, „249/3“ se rozdělí na popisné a orientační), PSČ bez mezery; dítě bydlící jinde dostane vlastní řádek adresy (účel Ostatní) a jeho číslo v tabulce Děti. <b>Deti</b>: místo narození zůstává prázdné (není pro poznámky), pohlaví se určí z rodného čísla, daňové zvýhodnění je 1/2/3 podle pořadí (od nejstaršího) dětí, na které se uplatňuje. <b>Vzdelani</b>: povinné je zahájení studia (z dotazníku jen rok → 1. 9., ukončení → 30. 6.; aplikace to vypíše k úpravě), stupeň je písmenný kód, <b>obor je číslo z číselníku oborů vzdělání</b> (tobvz), škola s kódem z číselníku a sídlo školy jen obec; druh zkoušky (číselník tdruzzk) a znalosti (zndruh – tdruznal, znzkou – tdrunzk) zůstávají prázdné, dokud Vema číselníky neposkytne (v šablonách chybí). <b>Predchozi_zamestnani</b>: sídlo organizace se zkrátí na obec (max. 35 znaků), vykonávané zaměstnání na 30 znaků, organizace na 100. Úroveň jazyka v tabulce Znalosti_jazyky je podle stupnice A1–C2 nebo „Rodný jazyk (rodilý mluvčí)“ (starší hodnoty Základní/Střední/Odborný se převádějí na A2/B2/C1). U trvalého bydliště mimo ČR se kraj nevyplňuje z českého seznamu a PSČ se nekontroluje; kód státu se u cizích států exportuje jako text a personální ho doplní podle číselníku. Data v nich (např. narození dítěte, začátek a konec předchozího zaměstnání) jsou skutečná data ve formátu <b>DD.MM.RRRR</b>. Ve spisu (pole Odbor / oddělení) se v nabídce zobrazuje i kód útvaru a do pole lze přímo napsat kód (např. 821) nebo část názvu. Kódy útvarů jdou upravit v Nastavení → Odbory / oddělení (tlačítko <b>Doplnit podle systemizace</b> přidá chybějící útvary). Pevné hodnoty se nastavují v Nastavení. Při změně šablony Vemy se data pro export obnoví skriptem <code>tools/build_vema_data.py</code>.'],
   ['📧','Upozornění na odevzdaný dotazník','Po odeslání dotazníku nabídne aplikace zaměstnanci tlačítko <b>Upozornit personální oddělení e-mailem</b>: otevře se předvyplněný e-mail pro tu osobu, která mu v aplikaci <b>vygenerovala odkaz</b> (zaměstnanec ho odešle ze své schránky; aplikace nemůže zaručit, že to udělá). U odkazů vygenerovaných dříve se použije <b>záložní e-mail</b> z Nastavení → Upozornění na odevzdaný dotazník. Tlačítko zůstane i u odeslaného dotazníku.'],
   ['🔢','Osobní čísla','Osobní číslo se novému spisu <b>přidělí automaticky</b> při založení i při importu – vždy nejnižší volné číslo od začátku zadaného v <b>Nastavení → Osobní čísla</b> (tak se vynechá interval čísel zaměstnanců DESÚ, kteří je už mají). V rejstříku je pod jménem místo kódu spisu a ve spisu (krok Pracovní poměr) je pole <b>Osobní číslo</b>, které lze <b>ručně přepsat</b> – např. když se nástup posune nebo někdo nenastoupí a jeho číslo se použije pro jiného. Číslo musí být jen číselné; aplikace upozorní, když ho už má jiný spis (chyba) nebo bylo použito ve Vemě u smazaného spisu (upozornění). Pokud spis číslo nemá (založen před nastavením začátku číslování), tlačítko <b>Přidělit další volné číslo</b> mu ho přidělí. Smažete-li spis dřív, než se pro něj vygenerují tabulky pro Vemu, číslo se uvolní a přidělí se dalšímu; po vygenerování tabulek se znovu nepoužije. Při odchodu z Nastavení s neuloženými změnami (Zpět, přepnutí pohledu, Odhlásit) se aplikace zeptá, zda změny uložit, zahodit, nebo zůstat. Spisům založeným dřív se číslo samo nepřidělí – přidělíte ho tlačítkem ve spisu nebo ho zadáte ručně; pokud není začátek v Nastavení vyplněný, čísla se nepřidělují. <b>Úvodní nuly se vždy odstraňují</b> (097 → 97), i u ručně zadaného čísla a u starších spisů (opraví se při otevření spisu).'],
   ['🗂️','Vzory dokumentů (Nastavení)','V <b>Nastavení → Vzory dokumentů</b> je seznam všech vzorů, ze kterých se dokumenty generují. U každého jde <b>Stáhnout</b> aktuální vzor, <b>Nahradit…</b> ho novou verzí (soubor Word .docx) a <b>Vrátit výchozí</b> (smaže nahraný vzor a vrátí vzor dodaný s aplikací). Nahraný vzor platí hned pro další generování; ukládá se okamžitě, není potřeba Uložit nastavení. Před nahráním aplikace zkontroluje soubor a vypíše nalezená zástupná pole <code>{{pole}}</code> a upozorní na neznámá. Přehled polí je v rozbalovací části „Zástupná pole pro vzory“. Už vygenerované dokumenty se nemění.'],
