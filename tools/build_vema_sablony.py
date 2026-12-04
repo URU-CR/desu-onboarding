@@ -10,3 +10,13 @@ cis = json.load(open(dst))
 cis['obory_vzdelani'] = rows
 json.dump(cis, open(dst, 'w'), ensure_ascii=False, separators=(',', ':'))
 print('obory_vzdelani:', len(rows))
+
+# Nabídka oborů pro našeptávač v dotazníku = číselník oborů vzdělání zaslaný Vemou (xls, sloupce Kód / Název).
+# Ověřování kódů používá úplnější seznam z šablony Vzdělání (obory_vzdelani, včetně skupinových kódů).
+#   pip install xlrd; python3 tools/build_vema_sablony.py <šablona> <json> <obory.xls>
+if len(sys.argv) > 3:
+    import xlrd
+    ws = xlrd.open_workbook(sys.argv[3]).sheet_by_index(0)
+    cis['obory_nabidka'] = [[str(int(ws.cell_value(i, 0))), ws.cell_value(i, 1).strip()] for i in range(1, ws.nrows)]
+    json.dump(cis, open(dst, 'w'), ensure_ascii=False, separators=(',', ':'))
+    print('obory_nabidka:', len(cis['obory_nabidka']))
