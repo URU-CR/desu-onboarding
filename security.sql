@@ -10,24 +10,51 @@
 --     (funkce purge_onboarding, volitelně denně přes pg_cron)
 -- =====================================================================
 
--- 1) Seznam oprávněných zaměstnanců (personální + IT/provoz) ----------
+-- 1) Seznam oprávněných zaměstnanců s rolí ----------------------------
+-- role:  'hr'   = personální oddělení (plný přístup k datům a k Nastavení)
+--        'it'   = IT a provoz (jen jméno, pozice, pracoviště, datum nástupu a checklist – bez osobních údajů;
+--                 data čte a zapisuje výhradně přes funkce it_get / it_save / it_index_patch)
+--        'both' = správce aplikace (obojí)
 create table if not exists public.staff (email text primary key);
+alter table public.staff add column if not exists role text not null default 'hr';
+do $$ begin
+  alter table public.staff add constraint staff_role_chk check (role in ('hr', 'it', 'both'));
+exception when duplicate_object then null; end $$;
 alter table public.staff enable row level security;   -- bez politik: čte jen funkce níže
 revoke all on public.staff from anon, authenticated;
 
--- Všichni, kdo už v tomto projektu mají účet, se zařadí automaticky.
--- Další přidáte:  insert into public.staff values ('jmeno@urad.cz');
+-- Všichni, kdo už v tomto projektu mají účet, se zařadí automaticky (role hr; změnu role viz níže).
+-- Další přidáte:  insert into public.staff (email, role) values ('jmeno@urad.cz', 'hr');   -- nebo 'it' / 'both'
+-- Změna role:     update public.staff set role = 'it' where lower(email) = 'jmeno@urad.cz';
 insert into public.staff (email)
 select lower(email) from auth.users where email is not null
 on conflict do nothing;
 
+-- is_staff() = smí do personální části (role hr / both). IT (role it) k tabulkám kv_store a onboarding_files přímo nemá přístup.
 create or replace function public.is_staff() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.staff s
-                 where lower(s.email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+                 where lower(s.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+                   and s.role in ('hr', 'both'));
+$$;
+create or replace function public.is_it() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.staff s
+                 where lower(s.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+                   and s.role in ('it', 'both'));
+$$;
+-- role přihlášeného uživatele (null = nemá přístup); volá ji aplikace po přihlášení
+create or replace function public.staff_role() returns text
+language sql stable security definer set search_path = public as $$
+  select s.role from public.staff s
+   where lower(s.email) = lower(coalesce(auth.jwt() ->> 'email', '')) limit 1;
 $$;
 revoke all on function public.is_staff() from public, anon;
+revoke all on function public.is_it() from public, anon;
+revoke all on function public.staff_role() from public, anon;
 grant execute on function public.is_staff() to authenticated;
+grant execute on function public.is_it() to authenticated;
+grant execute on function public.staff_role() to authenticated;
 
 -- 2) Zamčení kv_store ---------------------------------------------------
 alter table public.kv_store enable row level security;
@@ -311,3 +338,96 @@ revoke all on function public.purge_onboarding(int) from public, anon, authentic
 -- Denní spuštění (volitelné): v Supabase nejdřív Database → Extensions → zapnout pg_cron, pak odkomentovat:
 -- select cron.schedule('onboarding-purge', '15 3 * * *', $$select public.purge_onboarding(60)$$);
 -- Ruční spuštění (počet dní od exportu do VEMY):  select public.purge_onboarding(60);
+
+-- 6) Přístup IT a provozu (role it / both) – bez osobních údajů -----------------------------
+-- IT vidí a mění jen to, co potřebuje: jméno, pozici, pracoviště, datum nástupu, odbor, nadřízeného,
+-- stávající pracovní e-mail, stav a IT/provozní checklist s přiřazením. Osobní údaje zaměstnance
+-- (rodné číslo, adresa, rodina, vzdělání…) se k IT nedostanou ani z databáze.
+create or replace function public._it_view(rec jsonb) returns jsonb
+language plpgsql immutable set search_path = public as $$
+declare k text; np jsonb := '{}'::jsonb; res jsonb := '{}'::jsonb;
+begin
+  foreach k in array array['jmeno','prijmeni','titul_pred','titul_za','pozice','pracoviste','typ_nastupu','kategorie',
+                           'odbor_oddeleni','nadrizeny','datum_nastupu','zdrojovy_urad','vedouci','email_stavajici'] loop
+    if rec -> 'personal' ? k then np := np || jsonb_build_object(k, rec -> 'personal' -> k); end if;
+  end loop;
+  foreach k in array array['checklist','personalStatus','assignedAdmin','assignedOffice','assignedFacilityStaff','orgPersonId','personalPurgedAt'] loop
+    if rec ? k then res := res || jsonb_build_object(k, rec -> k); end if;
+  end loop;
+  return res || jsonb_build_object('personal', np);
+end $$;
+revoke all on function public._it_view(jsonb) from public, anon, authenticated;
+
+-- Čtení: rejstřík, nastavení, informační obsah a (zkrácený) spis
+create or replace function public.it_get(p_key text) returns text
+language plpgsql security definer set search_path = public as $$
+declare txt text;
+begin
+  if not public.is_it() then raise exception 'denied'; end if;
+  if p_key in ('onboarding:index', 'onboarding:settings', 'onboarding:info-content') then
+    return public._kv_text(p_key);
+  elsif p_key ~ '^onboarding:record:[A-Za-z0-9_-]{1,80}$' then
+    txt := public._kv_text(p_key);
+    if txt is null then return null; end if;
+    return public._it_view(txt::jsonb)::text;
+  end if;
+  return null;
+end $$;
+
+-- Zápis do spisu: jen checklist (mimo položky personálního oddělení) a přiřazení administrátora / kanceláře / pracovníka provozu.
+-- Seznam položek personálního oddělení (owner 'hr' v CHECKLIST_SECTIONS v app.js) při změně doplnit i sem.
+create or replace function public.it_save(p_id text, p_patch jsonb) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare rec jsonb; cl jsonb; k text; k2 text;
+  hr_items text[] := array['vema_user','bozp','po','ridici','prvni_pomoc','gdpr','ai_pravidla','home_office','kyber','whistleblowing'];
+begin
+  if not public.is_it() then raise exception 'denied'; end if;
+  if p_id is null or p_id !~ '^[A-Za-z0-9_-]{1,80}$' or p_patch is null or length(p_patch::text) > 200000 then return false; end if;
+  rec := public._kv_text('onboarding:record:' || p_id)::jsonb;
+  if rec is null then return false; end if;
+  cl := coalesce(rec -> 'checklist', '{}'::jsonb);
+  if jsonb_typeof(p_patch -> 'checklist') = 'object' then
+    for k in select jsonb_object_keys(p_patch -> 'checklist') loop
+      if k ~ '^[a-z0-9_]{1,40}$' and not (k = any (hr_items)) and jsonb_typeof(p_patch -> 'checklist' -> k) = 'object' then
+        cl := jsonb_set(cl, array[k], p_patch -> 'checklist' -> k, true);
+      end if;
+    end loop;
+    rec := jsonb_set(rec, '{checklist}', cl, true);
+  end if;
+  foreach k2 in array array['assignedAdmin','assignedOffice','assignedFacilityStaff'] loop
+    if p_patch ? k2 and jsonb_typeof(p_patch -> k2) = 'string' and length(p_patch ->> k2) <= 120 then
+      rec := jsonb_set(rec, array[k2], p_patch -> k2, true);
+    end if;
+  end loop;
+  perform public._kv_put('onboarding:record:' || p_id, rec::text);
+  return true;
+end $$;
+
+-- Zápis do společného rejstříku: jen počty IT checklistu a přiřazení administrátora
+create or replace function public.it_index_patch(p_patch jsonb) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare idx jsonb;
+begin
+  if not public.is_it() then raise exception 'denied'; end if;
+  if jsonb_typeof(p_patch) <> 'array' or length(p_patch::text) > 200000 then return false; end if;
+  perform pg_advisory_xact_lock(hashtext('onboarding:index'));
+  idx := public._kv_text('onboarding:index')::jsonb;
+  if jsonb_typeof(idx) <> 'array' then return false; end if;
+  select coalesce(jsonb_agg(
+           coalesce((select e || coalesce((
+               select jsonb_object_agg(kv.key, kv.value)
+                 from jsonb_each(pp) kv
+                where kv.key in ('itDone','itTotal','assignedAdmin','assignedOffice','assignedFacilityStaff')), '{}'::jsonb)
+             from jsonb_array_elements(p_patch) pp where pp ->> 'id' = e ->> 'id' limit 1), e)
+         ), '[]'::jsonb) into idx
+    from jsonb_array_elements(idx) e;
+  perform public._kv_put('onboarding:index', idx::text);
+  return true;
+end $$;
+
+revoke all on function public.it_get(text) from public, anon;
+revoke all on function public.it_save(text, jsonb) from public, anon;
+revoke all on function public.it_index_patch(jsonb) from public, anon;
+grant execute on function public.it_get(text) to authenticated;
+grant execute on function public.it_save(text, jsonb) to authenticated;
+grant execute on function public.it_index_patch(jsonb) to authenticated;

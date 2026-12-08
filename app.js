@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.4';
+const APP_VERSION = '2026-12-08.5';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -692,7 +692,7 @@ const DEFAULT_INFO = {
   ],
 };
 
-let state = { view:'list', index:[], currentId:null, currentRecord:null, tab:'personal', loading:true, error:null, collapsed:{}, role:'hr', employeeMode:false, linkCopied:false, wizardStep:0, infoContent:null, editingInfo:false, previewingEmployee:false, returnMsgCopied:false, pendingEdit:null, filterText:'', colFilters:{pozice:'', pracoviste:'', zdrojovyUrad:'', personal:'', it:'', assigned:''}, sortKey:'created', sortDir:'desc', wizardStepError:false, editingWorkplace:null, editingFirstDayType:null, firstDayDismissPrompt:false, firstDayHiddenSession:false, settings:null, settingsDraft:null, settingsSaved:false, openItemNotes:{}, selectedExport:{}, exporting:false, hardRateLimited:false, selectedAssign:{}, bulkAssignTarget:'', bulkAssigning:false, saveStatus:null, saveStatusAt:null, standaloneMode:false, showMissingHighlights:false, userEmail:null, settingsCollapsed:{}, importQueue:[], importCurrent:null };
+let state = { accessRole:null, view:'list', index:[], currentId:null, currentRecord:null, tab:'personal', loading:true, error:null, collapsed:{}, role:'hr', employeeMode:false, linkCopied:false, wizardStep:0, infoContent:null, editingInfo:false, previewingEmployee:false, returnMsgCopied:false, pendingEdit:null, filterText:'', colFilters:{pozice:'', pracoviste:'', zdrojovyUrad:'', personal:'', it:'', assigned:''}, sortKey:'created', sortDir:'desc', wizardStepError:false, editingWorkplace:null, editingFirstDayType:null, firstDayDismissPrompt:false, firstDayHiddenSession:false, settings:null, settingsDraft:null, settingsSaved:false, openItemNotes:{}, selectedExport:{}, exporting:false, hardRateLimited:false, selectedAssign:{}, bulkAssignTarget:'', bulkAssigning:false, saveStatus:null, saveStatusAt:null, standaloneMode:false, showMissingHighlights:false, userEmail:null, settingsCollapsed:{}, importQueue:[], importCurrent:null };
 
 function emptyPersonal(){
   const p = { prilohy: [] };
@@ -1517,6 +1517,8 @@ function render(){
 }
 
 function renderRoleSwitch(){
+  if(state.accessRole === 'it') return '';
+  if(state.accessRole === 'hr') return `<div class="role-switch">${state.role==='hr' ? `<button class="role-btn" id="btn-open-settings" title="Nastavení">⚙</button>` : ''}</div>`;
   return `
     <div class="role-switch">
       <span class="role-switch-label">Zobrazit jako:</span>
@@ -7007,6 +7009,67 @@ async function openDetail(id){
       async replaceAll(){ throw new Error('not allowed'); },
     };
   }
+  if(!isEmployeeLink){
+    // Role přihlášeného: hr = personální oddělení, it = IT a provoz, both = správce. Bez role se dovnitř nikdo nedostane.
+    let accessRole = null;
+    try{ const { data, error } = await sb.rpc('staff_role'); if(error) throw error; accessRole = data; }catch(e){ console.error('staff_role failed:', e); }
+    if(!['hr', 'it', 'both'].includes(accessRole)){
+      document.getElementById('app').innerHTML = `<div style="max-width:480px;margin:80px auto;text-align:center;font-family:var(--font-body);">
+        <h2 style="font-family:var(--font-display);">Nemáte přístup</h2>
+        <p style="color:var(--ink-faint);font-size:13px;">Účet ${esc(state.userEmail || '')} nemá v aplikaci přidělenou roli. Požádejte správce aplikace, aby vás přidal.</p>
+        <button class="btn btn-ghost" id="btn-denied-logout">Odhlásit</button></div>`;
+      document.getElementById('btn-denied-logout').addEventListener('click', () => window.appLogout());
+      return;
+    }
+    state.accessRole = accessRole;
+    if(accessRole === 'it'){
+      state.role = 'admin';
+      // IT čte a zapisuje jen přes databázové funkce: bez osobních údajů, jen checklist a přiřazení.
+      const itPatchRecord = (id, rec, base) => {
+        const patch = { checklist: {} };
+        const b = base || {};
+        Object.keys(rec.checklist || {}).forEach(k => { if(JSON.stringify(rec.checklist[k]) !== JSON.stringify((b.checklist || {})[k])) patch.checklist[k] = rec.checklist[k]; });
+        ['assignedAdmin', 'assignedOffice', 'assignedFacilityStaff'].forEach(k => { if(typeof rec[k] === 'string' && rec[k] !== b[k]) patch[k] = rec[k]; });
+        return patch;
+      };
+      window.storage = {
+        async get(key){
+          const { data, error } = await sb.rpc('it_get', { p_key: key });
+          if(error) throw error;
+          if(data == null) throw new Error('not found: ' + key);
+          return { key, value: data, shared: true };
+        },
+        async set(key, value){
+          if(key === STORAGE_INDEX_KEY){
+            const base = indexBase ? JSON.parse(indexBase) : [];
+            const bm = new Map(base.map(e => [e.id, e]));
+            const patch = [];
+            JSON.parse(value).forEach(e => {
+              const b = bm.get(e.id) || {}, p = { id: e.id };
+              ['itDone', 'itTotal', 'assignedAdmin', 'assignedOffice', 'assignedFacilityStaff'].forEach(k => { if(e[k] !== undefined && e[k] !== b[k]) p[k] = e[k]; });
+              if(Object.keys(p).length > 1) patch.push(p);
+            });
+            if(patch.length){ const { data, error } = await sb.rpc('it_index_patch', { p_patch: patch }); if(error) throw error; if(!data) throw new Error('Zápis do rejstříku byl zamítnut.'); }
+          } else if(key.startsWith('onboarding:record:')){
+            const id = key.slice('onboarding:record:'.length);
+            const patch = itPatchRecord(id, JSON.parse(value), recordBase[id] ? JSON.parse(recordBase[id]) : null);
+            if(Object.keys(patch.checklist).length || Object.keys(patch).length > 1){
+              const { data, error } = await sb.rpc('it_save', { p_id: id, p_patch: patch });
+              if(error) throw error;
+              if(!data) throw new Error('Zápis do spisu byl zamítnut.');
+            }
+          } else {
+            throw new Error('not allowed');
+          }
+          return { key, value, shared: true };
+        },
+        async delete(){ throw new Error('not allowed'); },
+        async listAll(){ return []; },
+        async replaceAll(){ throw new Error('not allowed'); },
+      };
+      fileApi = { async get(){ return null; }, async del(){ throw new Error('not allowed'); }, async delRecord(){} };
+    }
+  }
   await loadSettings();
   await loadIndex();
   await loadInfoContent();
@@ -7030,7 +7093,7 @@ async function openDetail(id){
     return;
   }
   render();
-  reconcileWaitingEntries(true);
+  if(state.accessRole !== 'it') reconcileWaitingEntries(true);
   }
 })();
 
@@ -7067,7 +7130,7 @@ const HELP_EMP = [
 const HELP = [
  {g:'Jak to celé funguje',items:[
   ['🧭','Postup od nástupu po VEMU','1) Založíte spis (ručně, z organigramu nebo z Excelu). 2) Doplníte údaje personálního oddělení. 3) Vygenerujete odkaz a pošlete ho zaměstnanci. 4) Zaměstnanec vyplní a odešle. 5) Údaje zkontrolujete a <b>schválíte</b> (nebo vrátíte k doplnění). 6) Vygenerujete tabulky pro VEMU, nahrajete je do Vemy a po kontrole <b>potvrdíte nahrání</b> (stav Nahráno). 7) Dokumenty podle vzorů (včetně podkladů k podpisu A, B, C) vygenerujete ve spisu po schválení údajů (Word, PDF). IT a provoz si mezitím plní své záložky.'],
-  ['🔐','Přihlášení a pohled','Přihlášení je e-mailem. Přepínač <b>Zobrazit jako</b> přepíná mezi pohledem <b>Personální oddělení</b> a <b>IT a provoz</b>. Nastavení (⚙) je jen v pohledu personálního oddělení.'],
+  ['🔐','Přihlášení a role','Přihlášení je e-mailem. Každý účet má v databázi (tabulka <code>staff</code>, sloupec <code>role</code>) přidělenou roli: <b>hr</b> = personální oddělení, <b>it</b> = IT a provoz, <b>both</b> = správce aplikace. Pohled se řídí rolí: personální oddělení vidí jen svou část, IT jen svou a přepínač <b>Zobrazit jako</b> je jen u správců. IT se k osobním údajům zaměstnanců nedostane ani z databáze – vidí jen jméno, pozici, pracoviště, datum nástupu a svůj checklist (čte a zapisuje přes databázové funkce). Účet bez role vidí jen zprávu „Nemáte přístup“. Novou osobu přidáte v SQL: <code>insert into public.staff (email, role) values (\'jmeno@desu.gov.cz\', \'it\');</code> a vytvoříte jí účet v Supabase → Authentication. Nastavení (⚙) je jen v pohledu personálního oddělení.'],
   ['❓','Nápověda','Otevře se odkazem <b>? Nápověda</b> v záhlaví nebo klávesou <kbd>?</kbd>, zavře <kbd>Esc</kbd>. Políčko nahoře filtruje témata.']]},
  {g:'Rejstřík (seznam spisů)',items:[
   ['➕','Nový nástup','Ručně založí spis. Pozice a pracoviště se nabízejí z Nastavení; u ručně zadané pozice zůstává vedoucí pozice a platová třída nevyplněná.'],
