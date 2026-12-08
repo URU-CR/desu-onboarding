@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.5';
+const APP_VERSION = '2026-12-08.6';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -1491,7 +1491,7 @@ function render(){
         <p>${esc(currentOrgName())} — evidence nových zaměstnanců${!isAfterOrgTransition() ? ' <span style="color:var(--ink-faint);">(od 1.&nbsp;1.&nbsp;2027 Úřad rozvoje území ČR)</span>' : ''}</p>
       </div>
       <div class="masthead-right">${esc(currentOrgAbbrev())} · interní evidence${state.employeeMode ? '' : ' · <a href="#" id="btn-help" class="help-link" title="Nápověda (klávesa ?)">? Nápověda</a>'}
-        ${state.userEmail ? `<div style="margin-top:4px;text-transform:none;letter-spacing:normal;">${esc(state.userEmail)} · <a href="#" id="btn-logout" style="color:var(--blue);">Odhlásit se</a></div>` : ''}
+        ${state.userEmail ? `<div style="margin-top:4px;text-transform:none;letter-spacing:normal;">${esc(state.userEmail)} · <a href="#" id="btn-change-pw" style="color:var(--blue);">Změnit heslo</a> · <a href="#" id="btn-logout" style="color:var(--blue);">Odhlásit se</a></div>` : ''}
       </div>
     </div>
     <div class="no-print">
@@ -3778,6 +3778,8 @@ function attachHandlers(){
     render();
   });
 
+  const changePwBtn = document.getElementById('btn-change-pw');
+  if(changePwBtn) changePwBtn.addEventListener('click', (ev) => { ev.preventDefault(); openChangePasswordModal(); });
   const logoutBtn = document.getElementById('btn-logout');
   if(logoutBtn) logoutBtn.addEventListener('click', (ev) => { ev.preventDefault(); guardSettingsLeave(() => { if(window.appLogout) window.appLogout(); }); });
 
@@ -4514,6 +4516,31 @@ function applyItRow(rec, row){
   if(/tisk/i.test(row.pozn) && c.tiskarna && !c.tiskarna.checked){ c.tiskarna.checked = true; changes.push('tiskárna'); }
   return changes;
 }
+const PASSWORD_MIN_LENGTH = 10;
+function openChangePasswordModal(){
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `<div class="modal" style="max-width:420px;"><h3>Změna hesla</h3>
+    <p style="font-size:13px;color:var(--ink-soft);">Nové heslo musí mít alespoň ${PASSWORD_MIN_LENGTH} znaků. Po změně se můžete dál přihlašovat jím, případně odkazem z e-mailu.</p>
+    <input id="pw-new" type="password" autocomplete="new-password" placeholder="Nové heslo" style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:var(--radius);margin-bottom:8px;">
+    <input id="pw-new2" type="password" autocomplete="new-password" placeholder="Nové heslo znovu" style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:var(--radius);">
+    <p id="pw-msg" style="font-size:12.5px;color:var(--red);min-height:18px;margin:8px 0 0;"></p>
+    <div class="modal-actions"><button class="btn btn-ghost" id="pw-cancel">Zrušit</button><button class="btn btn-primary" id="pw-save">Změnit heslo</button></div></div>`;
+  document.body.appendChild(backdrop);
+  const msg = backdrop.querySelector('#pw-msg');
+  backdrop.querySelector('#pw-cancel').addEventListener('click', () => backdrop.remove());
+  backdrop.querySelector('#pw-save').addEventListener('click', async () => {
+    const a = backdrop.querySelector('#pw-new').value, b = backdrop.querySelector('#pw-new2').value;
+    if(a.length < PASSWORD_MIN_LENGTH){ msg.textContent = `Heslo musí mít alespoň ${PASSWORD_MIN_LENGTH} znaků.`; return; }
+    if(a !== b){ msg.textContent = 'Hesla se neshodují.'; return; }
+    msg.style.color = 'var(--ink-faint)'; msg.textContent = 'Ukládám…';
+    const err = await window.appChangePassword(a);
+    if(err){ msg.style.color = 'var(--red)'; msg.textContent = 'Chyba: ' + err; return; }
+    backdrop.remove();
+    showToast('Heslo bylo změněno.');
+  });
+}
+
 function openItImportModal(file){
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
@@ -6884,6 +6911,10 @@ async function openDetail(id){
   const hash = location.hash;
   const isEmployeeLink = hash.startsWith('#z/');
 
+  window.appChangePassword = async function(pw){
+    const { error } = await sb.auth.updateUser({ password: pw });
+    return error ? error.message : null;
+  };
   window.appLogout = async function(){
     await sb.auth.signOut();
     location.href = location.pathname;
@@ -6891,17 +6922,43 @@ async function openDetail(id){
 
   // ==== Přihlašovací obrazovka pro personální/IT (zaměstnanecký odkaz login nepotřebuje) ====
   if(!isEmployeeLink){
+    // Odkaz „Zapomenuté heslo“ z e-mailu: po otevření se zobrazí formulář pro nové heslo (ne přihlášení do aplikace).
+    let recovery = /type=recovery/.test(location.hash);
+    sb.auth.onAuthStateChange((event) => { if(event === 'PASSWORD_RECOVERY'){ recovery = true; renderNewPasswordScreen(); } });
     const { data: { session } } = await sb.auth.getSession();
+    if(recovery && session){ state.userEmail = session.user.email; renderNewPasswordScreen(); return; }
     if(!session){
       renderLoginScreen();
       sb.auth.onAuthStateChange((event, newSession) => {
-        if(newSession){ state.userEmail = newSession.user.email; startApp(); }
+        if(newSession && !recovery){ state.userEmail = newSession.user.email; startApp(); }
       });
       return;
     }
     state.userEmail = session.user.email;
   }
   startApp();
+
+  function renderNewPasswordScreen(){
+    document.getElementById('app').innerHTML = `
+      <div style="max-width:360px;margin:80px auto;text-align:center;font-family:var(--font-body);">
+        <h2 style="font-family:var(--font-display);margin-bottom:6px;">Nové heslo</h2>
+        <p style="color:var(--ink-faint);font-size:13px;margin-bottom:20px;">${esc(state.userEmail || '')}<br>Zadejte nové heslo (alespoň ${PASSWORD_MIN_LENGTH} znaků).</p>
+        <input id="np-1" type="password" autocomplete="new-password" placeholder="Nové heslo" style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:var(--radius);margin-bottom:10px;">
+        <input id="np-2" type="password" autocomplete="new-password" placeholder="Nové heslo znovu" style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:var(--radius);margin-bottom:10px;">
+        <button id="np-save" class="btn btn-primary" style="width:100%;">Nastavit heslo a pokračovat</button>
+        <p id="np-msg" style="font-size:12.5px;color:var(--ink-faint);margin-top:8px;"></p>
+      </div>`;
+    document.getElementById('np-save').addEventListener('click', async () => {
+      const a = document.getElementById('np-1').value, b = document.getElementById('np-2').value, msg = document.getElementById('np-msg');
+      if(a.length < PASSWORD_MIN_LENGTH){ msg.textContent = `Heslo musí mít alespoň ${PASSWORD_MIN_LENGTH} znaků.`; return; }
+      if(a !== b){ msg.textContent = 'Hesla se neshodují.'; return; }
+      msg.textContent = 'Ukládám…';
+      const err = await window.appChangePassword(a);
+      if(err){ msg.textContent = 'Chyba: ' + err; return; }
+      history.replaceState(null, '', location.pathname + location.search);
+      location.reload();
+    });
+  }
 
   function renderLoginScreen(){
     const app = document.getElementById('app');
@@ -6914,6 +6971,7 @@ async function openDetail(id){
         <input id="login-password" type="password" placeholder="Heslo" style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:var(--radius);margin-bottom:10px;">
         <button id="login-password-send" class="btn btn-primary" style="width:100%;">Přihlásit se heslem</button>
         <p id="login-password-msg" style="font-size:12.5px;color:var(--ink-faint);margin-top:8px;"></p>
+        <a href="#" id="login-forgot" style="font-size:12.5px;color:var(--blue);">Zapomenuté heslo</a>
 
         <div style="display:flex;align-items:center;gap:8px;margin:18px 0;color:var(--ink-faint);font-size:11.5px;">
           <div style="flex:1;height:1px;background:var(--line);"></div>nebo<div style="flex:1;height:1px;background:var(--line);"></div>
@@ -6931,6 +6989,15 @@ async function openDetail(id){
       msg.textContent = 'Přihlašuji...';
       const { error } = await sb.auth.signInWithPassword({ email, password });
       msg.textContent = error ? ('Chyba: ' + error.message) : '';
+    });
+    document.getElementById('login-forgot').addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      const email = document.getElementById('login-email').value.trim();
+      const msg = document.getElementById('login-password-msg');
+      if(!email){ msg.textContent = 'Zadejte nahoře svůj e-mail.'; return; }
+      msg.textContent = 'Odesílám...';
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.href.split('#')[0] });
+      msg.textContent = error ? ('Chyba: ' + error.message) : 'Pokud účet existuje, poslali jsme na e-mail odkaz pro nastavení nového hesla.';
     });
     document.getElementById('login-send').addEventListener('click', async () => {
       const email = document.getElementById('login-email').value.trim();
@@ -7130,7 +7197,7 @@ const HELP_EMP = [
 const HELP = [
  {g:'Jak to celé funguje',items:[
   ['🧭','Postup od nástupu po VEMU','1) Založíte spis (ručně, z organigramu nebo z Excelu). 2) Doplníte údaje personálního oddělení. 3) Vygenerujete odkaz a pošlete ho zaměstnanci. 4) Zaměstnanec vyplní a odešle. 5) Údaje zkontrolujete a <b>schválíte</b> (nebo vrátíte k doplnění). 6) Vygenerujete tabulky pro VEMU, nahrajete je do Vemy a po kontrole <b>potvrdíte nahrání</b> (stav Nahráno). 7) Dokumenty podle vzorů (včetně podkladů k podpisu A, B, C) vygenerujete ve spisu po schválení údajů (Word, PDF). IT a provoz si mezitím plní své záložky.'],
-  ['🔐','Přihlášení a role','Přihlášení je e-mailem. Každý účet má v databázi (tabulka <code>staff</code>, sloupec <code>role</code>) přidělenou roli: <b>hr</b> = personální oddělení, <b>it</b> = IT a provoz, <b>both</b> = správce aplikace. Pohled se řídí rolí: personální oddělení vidí jen svou část, IT jen svou a přepínač <b>Zobrazit jako</b> je jen u správců. IT se k osobním údajům zaměstnanců nedostane ani z databáze – vidí jen jméno, pozici, pracoviště, datum nástupu a svůj checklist (čte a zapisuje přes databázové funkce). Účet bez role vidí jen zprávu „Nemáte přístup“. Novou osobu přidáte v SQL: <code>insert into public.staff (email, role) values (\'jmeno@desu.gov.cz\', \'it\');</code> a vytvoříte jí účet v Supabase → Authentication. Nastavení (⚙) je jen v pohledu personálního oddělení.'],
+  ['🔐','Přihlášení a role','Přihlášení je e-mailem. Každý účet má v databázi (tabulka <code>staff</code>, sloupec <code>role</code>) přidělenou roli: <b>hr</b> = personální oddělení, <b>it</b> = IT a provoz, <b>both</b> = správce aplikace. Pohled se řídí rolí: personální oddělení vidí jen svou část, IT jen svou a přepínač <b>Zobrazit jako</b> je jen u správců. IT se k osobním údajům zaměstnanců nedostane ani z databáze – vidí jen jméno, pozici, pracoviště, datum nástupu a svůj checklist (čte a zapisuje přes databázové funkce). Heslo si každý změní odkazem <b>Změnit heslo</b> pod svým e-mailem v záhlaví; na přihlašovací stránce je <b>Zapomenuté heslo</b> (pošle e-mail s odkazem pro nové heslo). Účet bez role vidí jen zprávu „Nemáte přístup“. Novou osobu přidáte v SQL: <code>insert into public.staff (email, role) values (\'jmeno@desu.gov.cz\', \'it\');</code> a vytvoříte jí účet v Supabase → Authentication. Nastavení (⚙) je jen v pohledu personálního oddělení.'],
   ['❓','Nápověda','Otevře se odkazem <b>? Nápověda</b> v záhlaví nebo klávesou <kbd>?</kbd>, zavře <kbd>Esc</kbd>. Políčko nahoře filtruje témata.']]},
  {g:'Rejstřík (seznam spisů)',items:[
   ['➕','Nový nástup','Ručně založí spis. Pozice a pracoviště se nabízejí z Nastavení; u ručně zadané pozice zůstává vedoucí pozice a platová třída nevyplněná.'],
