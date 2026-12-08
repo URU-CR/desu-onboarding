@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-04.1';
+const APP_VERSION = '2026-12-08.1';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -545,10 +545,10 @@ const HR_REQUIRABLE_FIELDS = PERSONAL_SECTIONS.filter(s => s.owner === 'hr' && s
 
 const CHECKLIST_SECTIONS = [
   { id:'majetek', label:'Připravený majetek', owner:'admin', items:[
-    {id:'notebook', label:'Notebook (kontrola VITA, OneDrive, e-mailu, jazyka)'},
-    {id:'doky', label:'Dokovací stanice'},
+    {id:'notebook', label:'Notebook (kontrola VITA, OneDrive, e-mailu, jazyka)', extra:[{k:'inv', label:'Inventární číslo PC'}, {k:'sn', label:'Sériové číslo PC'}]},
+    {id:'doky', label:'Dokovací stanice', extra:[{k:'sn', label:'Sériové číslo dokovací stanice'}]},
     {id:'monitor', label:'Monitor'},
-    {id:'telefon_hw', label:'Telefon (kontrola funkčnosti kontaktů)'},
+    {id:'telefon_hw', label:'Telefon (kontrola funkčnosti kontaktů)', extra:[{k:'inv', label:'Inventární číslo mobilu'}, {k:'sn', label:'Sériové číslo mobilu'}]},
   ]},
   { id:'vybaveni_kancelare', label:'Vybavení kanceláře', owner:'admin', tab:'provoz', items:[
     {id:'stul', label:'Stůl'},
@@ -560,6 +560,7 @@ const CHECKLIST_SECTIONS = [
     {id:'email', label:'E-mailová adresa', type:'check_value', valueLabel:'Přidělená e-mailová adresa'},
     {id:'telefon_cislo', label:'Telefonní číslo', type:'check_value', valueLabel:'Přidělené telefonní číslo'},
     {id:'sim_o2', label:'Pojmenovat SIM v O2'},
+    {id:'tiskarna', label:'Tiskárna (nastavení tisku)'},
     {id:'grp_sekce', label:'Přidání do skupiny — Sekce'},
     {id:'grp_odbor', label:'Přidání do skupiny — Odbor'},
     {id:'grp_oddeleni', label:'Přidání do skupiny — Oddělení'},
@@ -1596,6 +1597,7 @@ function renderList(){
       <div style="display:flex;gap:8px;">
         ${canCreate ? `<button class="btn btn-ghost" id="btn-import-upload">Vytěžit podklady</button><input type="file" id="import-file-input" accept=".xlsx,.xls,.json" multiple style="display:none;">` : ''}
         ${canCreate && organigramConfigured() ? `<button class="btn btn-ghost" id="btn-import-organigram">Stáhnout nové z organigramu</button>` : ''}
+        ${!state.employeeMode ? `<button class="btn btn-ghost" id="btn-it-import" title="Načte z CSV tabulky IT inventární a sériová čísla, telefonní čísla a tiskárnu k osobám v rejstříku">Načíst tabulku IT</button><input type="file" id="it-file-input" accept=".csv,text/csv" style="display:none;">` : ''}
         <button class="btn btn-ghost refresh-btn" data-refresh title="Aktualizovat – načte aktuální stav z databáze (např. po odeslání dotazníku zaměstnancem)" aria-label="Aktualizovat">↻</button>
         ${canCreate ? `<button class="btn btn-primary" id="btn-new">+ Nový nástup</button>` : ''}
       </div>
@@ -3300,6 +3302,7 @@ function renderChecklist(r, pct, complete, tab){
                 <div class="check-item-label">${esc(it.label)}</div>
                 ${it.hint ? `<div class="check-item-hint">${esc(it.hint)}</div>` : ''}
                 ${it.type==='check_value' ? `<input class="check-item-value" data-value="${it.id}" placeholder="${esc(it.valueLabel)}" value="${esc(st.value)}" ${dis?'disabled':''}>` : ''}
+                ${(it.extra || []).map(x => `<input class="check-item-value" data-extra="${it.id}:${x.k}" placeholder="${esc(x.label)}" title="${esc(x.label)}" value="${esc(st[x.k] || '')}" ${dis?'disabled':''}>`).join('')}
                 ${editable ? `<button type="button" class="flag-toggle ${st.note?'active':''}" data-item-note-toggle="${it.id}" style="margin-top:6px;">📝 ${st.note ? 'Poznámka' : '+ Poznámka'}</button>` : (st.note ? `<div class="check-item-hint">📝 ${esc(st.note)}</div>` : '')}
                 ${editable && noteOpen ? `<textarea class="flag-note-input" data-item-note-input="${it.id}" placeholder="Interní poznámka pro administrátory (např. co je rozdělané)" style="margin-top:6px;min-height:44px;">${esc(st.note||'')}</textarea>` : ''}
               </div>
@@ -3653,6 +3656,14 @@ function attachHandlers(){
   const importUploadBtn = document.getElementById('btn-import-upload');
   if(importUploadBtn) importUploadBtn.addEventListener('click', () => {
     document.getElementById('import-file-input').click();
+  });
+  const itImportBtn = document.getElementById('btn-it-import');
+  if(itImportBtn) itImportBtn.addEventListener('click', () => document.getElementById('it-file-input').click());
+  const itFileInput = document.getElementById('it-file-input');
+  if(itFileInput) itFileInput.addEventListener('change', async () => {
+    const f = itFileInput.files && itFileInput.files[0];
+    itFileInput.value = '';
+    if(f) openItImportModal(f);
   });
   const importOrgBtn = document.getElementById('btn-import-organigram');
   if(importOrgBtn) importOrgBtn.addEventListener('click', async () => {
@@ -4184,6 +4195,15 @@ function attachHandlers(){
     });
   });
 
+  app.querySelectorAll('[data-extra]').forEach(el => {
+    el.addEventListener('change', () => {
+      if(el.disabled) return;
+      const [id, k] = el.getAttribute('data-extra').split(':');
+      state.currentRecord.checklist[id][k] = el.value.trim();
+      persistRecordOnly();
+    });
+  });
+
   const assignSelect = document.getElementById('assign-admin-select');
   if(assignSelect) assignSelect.addEventListener('change', () => {
     state.currentRecord.assignedAdmin = assignSelect.value;
@@ -4379,6 +4399,115 @@ function attachHandlers(){
     state.editingInfo = false;
     render();
   });
+}
+
+// ---- Načtení tabulky IT (CSV): inventární/sériová čísla zařízení, tel. číslo, tiskárna ----
+function parseCsv(text){
+  const rows = []; let row = [], cur = '', q = false;
+  for(let i = 0; i < text.length; i++){
+    const c = text[i];
+    if(q){
+      if(c === '"'){ if(text[i+1] === '"'){ cur += '"'; i++; } else q = false; } else cur += c;
+    } else if(c === '"') q = true;
+    else if(c === ',' || c === ';'){ row.push(cur); cur = ''; }
+    else if(c === '\n' || c === '\r'){ if(c === '\r' && text[i+1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if(cur !== '' || row.length){ row.push(cur); rows.push(row); }
+  return rows;
+}
+function itKey(s){ return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function readItTable(text){
+  const all = parseCsv(text.replace(/^﻿/, ''));
+  if(!all.length) return [];
+  const head = all[0].map(h => itKey(h));
+  const col = names => head.findIndex(h => names.includes(h));
+  const idx = { jmeno: col(['jmeno']), mail: col(['mail', 'e mail', 'email']), mobil: col(['mobil']), mobilSn: col(['mobil sn']), pc: col(['pc']), pcSn: col(['pc sn']), doky: col(['doky sn', 'doky']), tel: col(['tel']), pozn: col(['pozn', 'poznamka']) };
+  if(idx.jmeno < 0) throw new Error('V tabulce chybí sloupec JMENO.');
+  const get = (r, i) => i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '';
+  const out = [];
+  all.slice(1).forEach(r => {
+    const jmeno = get(r, idx.jmeno), mail = get(r, idx.mail).toLowerCase();
+    if(!jmeno && !mail) return;     // tabulka má tisíce prázdných řádků
+    out.push({ jmeno, mail, mobil: get(r, idx.mobil), mobilSn: get(r, idx.mobilSn), pc: get(r, idx.pc), pcSn: get(r, idx.pcSn), doky: get(r, idx.doky), tel: get(r, idx.tel), pozn: get(r, idx.pozn) });
+  });
+  return out;
+}
+function matchItRow(row){
+  const toks = x => itKey(x).split(' ').filter(Boolean).sort().join(' ');
+  const want = toks(row.jmeno);
+  let found = state.index.filter(e => toks([e.jmeno, e.prijmeni].join(' ')) === want);
+  if(found.length !== 1 && row.mail){
+    const local = itKey(row.mail.split('@')[0]).replace(/ /g, '');
+    const byMail = state.index.filter(e => itKey([e.jmeno, e.prijmeni].join(' ')).replace(/ /g, '') === local || itKey([e.prijmeni, e.jmeno].join(' ')).replace(/ /g, '') === local);
+    if(byMail.length === 1) found = byMail;
+  }
+  return found.length === 1 ? found[0] : null;
+}
+// Zapíše řádek IT tabulky do checklistu spisu. Vrací seznam změn (prázdný = nic nového).
+function applyItRow(rec, row){
+  const c = rec.checklist, changes = [];
+  const set = (id, k, v, label) => {
+    if(!v || !c[id]) return;
+    if((c[id][k] || '') === v) return;
+    c[id][k] = v; changes.push(label + ': ' + v);
+  };
+  const check = id => { if(c[id] && !c[id].checked) c[id].checked = true; };
+  const telMatch = row.tel.match(/[\d\s+]{9,}/);
+  const tel = telMatch ? telMatch[0].replace(/\s+/g, '') : '';
+  if(row.pc || row.pcSn){ set('notebook', 'inv', row.pc, 'PC inv. č.'); set('notebook', 'sn', row.pcSn, 'PC s. č.'); check('notebook'); }
+  if(row.doky){ set('doky', 'sn', row.doky, 'dokovačka s. č.'); check('doky'); }
+  if(row.mobil || row.mobilSn){ set('telefon_hw', 'inv', row.mobil, 'mobil inv. č.'); set('telefon_hw', 'sn', row.mobilSn, 'mobil s. č.'); check('telefon_hw'); }
+  if(tel){
+    set('telefon_cislo', 'value', tel, 'tel. číslo'); check('telefon_cislo');
+    if(/migrac/i.test(row.tel) && !/migrac/i.test(c.telefon_cislo.note || '')){ c.telefon_cislo.note = (c.telefon_cislo.note ? c.telefon_cislo.note + '; ' : '') + 'číslo z migrace'; }
+  }
+  if(row.mail && c.email && !c.email.value){ c.email.value = row.mail; check('email'); changes.push('e-mail: ' + row.mail); }
+  if(/tisk/i.test(row.pozn) && c.tiskarna && !c.tiskarna.checked){ c.tiskarna.checked = true; changes.push('tiskárna'); }
+  return changes;
+}
+function openItImportModal(file){
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `<div class="modal" style="max-width:640px;"><h3>Načtení tabulky IT</h3><p id="it-body" style="font-size:13.5px;color:var(--ink-soft);">Čtu soubor…</p><div class="modal-actions"><button class="btn btn-ghost" id="it-cancel">Zavřít</button><button class="btn btn-primary" id="it-confirm" style="display:none;">Načíst do spisů</button></div></div>`;
+  document.body.appendChild(backdrop);
+  const body = backdrop.querySelector('#it-body'), btn = backdrop.querySelector('#it-confirm');
+  backdrop.querySelector('#it-cancel').addEventListener('click', () => backdrop.remove());
+  (async () => {
+    try{
+      const buf = await file.arrayBuffer();
+      let text = new TextDecoder('utf-8').decode(buf);
+      if(text.includes('�')) text = new TextDecoder('windows-1250').decode(buf);
+      const rows = readItTable(text);
+      const plan = rows.map(r => ({ row: r, entry: matchItRow(r) }));
+      const ok = plan.filter(p => p.entry), miss = plan.filter(p => !p.entry);
+      body.innerHTML = `V tabulce je <b>${rows.length}</b> osob, ve spisech nalezeno <b>${ok.length}</b>.` +
+        (miss.length ? `<br><br>Nenalezeno (nebude načteno): ${miss.map(p => esc(p.row.jmeno || p.row.mail)).join(', ')}.` : '') +
+        `<br><br>Do IT checklistu se u nalezených doplní inventární a sériová čísla PC, mobilu a dokovací stanice, telefonní číslo a tiskárna a příslušné položky se zaškrtnou. Už vyplněné hodnoty se přepíšou hodnotou z tabulky, přidělený e-mail se jen doplní, pokud chybí.`;
+      if(!ok.length) return;
+      btn.style.display = '';
+      btn.addEventListener('click', async () => {
+        btn.disabled = true; btn.textContent = 'Načítám…';
+        const report = []; let failed = 0;
+        for(const p of ok){
+          try{
+            const rec = await loadRecord(p.entry.id);
+            const ch = applyItRow(rec, p.row);
+            if(ch.length){
+              if(!(await saveRecord(p.entry.id, rec))) throw new Error('save');
+              const t = checklistTotals(rec.checklist, rec.personal.kategorie, 'it');
+              p.entry.itTotal = t.total; p.entry.itDone = t.done;
+            }
+            report.push(`${p.entry.jmeno} ${p.entry.prijmeni}: ${ch.length ? ch.length + ' změn' : 'beze změny'}`);
+          }catch(e){ console.error('IT import failed', p.entry.id, e); failed++; }
+        }
+        await saveIndex();
+        body.innerHTML = `Hotovo. ${report.map(esc).join('<br>')}` + (failed ? `<br><br><b>U ${failed} osob se uložení nezdařilo, zkuste to znovu.</b>` : '');
+        btn.remove();
+        render();
+      });
+    }catch(e){ console.error(e); body.textContent = 'Soubor se nepodařilo přečíst: ' + (e && e.message ? e.message : e); }
+  })();
 }
 
 async function persistRecordOnly(){
@@ -6928,7 +7057,9 @@ const HELP = [
   ['📄','Dokumenty podle vzorů','Po <b>schválení údajů</b> je ve spisu tlačítko <b>Dokumenty podle vzorů</b> (samostatné „podklady k podpisu“ už neexistují – jsou součástí téhož výběru). Nahoře je společná trojice <b>Pracovní smlouva + Platový výměr + Dohoda o výkonu služby z jiného místa</b> s jedním zaškrtávátkem a polem <b>Číslo jednací</b> (vygenerované ve spisové službě): smlouva dostane toto č.j., platový výměr č.j./A a dohoda č.j./B. Č.j. se u spisu zapamatuje; nevyplněné zůstane k ručnímu doplnění. Otevře se seznam všech vzorů se zaškrtávátky; <b>předem je zaškrtnuté všechno</b> (nepotřebné odškrtněte). U vzorů je poznámka, pro jaký poměr jsou (všichni / služební poměr / dle potřeby – platový výměr a pracovní smlouva platí pro oba poměry), včetně podkladů k podpisu A, B, C. Tlačítkem <b>Vygenerovat</b> se každý dokument vyplní z údajů ve spisu a vytvoří se Word i PDF. U každého je <b>Zobrazit PDF</b>, <b>⬇ PDF</b> a <b>⬇ Word</b>; všechno najednou stáhnete jako <b>ZIP</b>. Názvy souborů jsou ve tvaru <b>Příjmení_Jméno_název.docx / .pdf</b>. Údaje, které ve spisu nejsou (č. j., datum podpisu, osobní číslo, které se nevyplnilo), zůstanou k ručnímu doplnění. PDF se vytváří přímo v prohlížeči, takže se může od Wordu lehce lišit zalomením stránek – Word je přesný. Vzory jsou ve složce <code>templates</code> a po změně vzoru se nahradí příslušný soubor. Dokumenty se generují z osobních údajů, proto je vytvořte před smazáním údajů.'],
   ['🧹','Smazání osobních údajů','Po nahrání do Vemy a ověření, že je vše správně, vyberte v rejstříku spisy a klikněte na <b>Smazat osobní údaje</b>. Tlačítko je aktivní jen u spisů ve stavu <b>Nahráno</b>. Smažte až po vygenerování dokumentů (z údajů se pak už znovu vytvořit nedají). Nevratně se smažou osobní údaje zaměstnance (zůstane jméno, pozice, pracoviště, datum nástupu a stavy) a jeho odkaz dál otevře jen záložku „Co potřebujete vědět“. Pokud smazání zapomenete, proběhne automaticky 60 dní po vygenerování tabulek.']]},
  {g:'IT a provoz (stručně)',items:[
-  ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.']]},
+  ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.'],
+  ['🖥️','Zařízení: inventární a sériová čísla','V checklistu <b>Připravený majetek</b> je u notebooku (inv. a sériové číslo PC), dokovací stanice (sériové číslo) a telefonu (inv. a sériové číslo mobilu) políčko pro čísla; v IT nastavení je telefonní číslo a nově <b>Tiskárna</b> (nastavení tisku).'],
+  ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> v rejstříku přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.']]},
  {g:'Nastavení (⚙)',items:[
   ['⚙️','Přehled sekcí','Pracoviště, pozice, administrátoři systémů, nadřízení, pravidla pro stávající e-mail, <b>text e-mailu s odkazem</b>, <b>text e-mailu při vrácení k doplnění</b>, odbory/oddělení, pracovníci provozu, <b>adresy pracovišť</b> (ulice, PSČ, obec a okres; název pracoviště je jen popis) a kódy pracovišť pro Vemu, pevné hodnoty pro Vemu, kanceláře podle budovy, adresy systémů, kategorie a přiřazené systémy, <b>povinné položky personálního oddělení</b>. Sekce lze sbalit; změny se uloží tlačítkem Uložit.'],
   ['💾','Záloha a obnova','Stažení zálohy všech dat do souboru a její obnovení najdete v Nastavení. Zálohu doporučuji stáhnout před hromadným mazáním.'],
