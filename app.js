@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.8';
+const APP_VERSION = '2026-12-08.9';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -595,7 +595,6 @@ const CHECKLIST_SECTIONS = [
   ]},
   { id:'espis', label:'E-spis', owner:'admin', items:[
     {id:'espis_user', label:'Vytvoření uživatele'},
-    {id:'espis_reset', label:'Reset hesla kvůli prvotnímu výchozímu zadání', hint:'v G2 by mělo být opraveno'},
     {id:'espis_role', label:'Přidání na REF/VED/RED'},
   ]},
   { id:'czechpoint', label:'CzechPoint', owner:'admin', items:[
