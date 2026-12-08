@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.2';
+const APP_VERSION = '2026-12-08.3';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -547,7 +547,7 @@ const CHECKLIST_SECTIONS = [
   { id:'majetek', label:'Připravený majetek', owner:'admin', items:[
     {id:'notebook', label:'Notebook (kontrola VITA, OneDrive, e-mailu, jazyka)', extra:[{k:'inv', label:'Inventární číslo PC'}, {k:'sn', label:'Sériové číslo PC'}]},
     {id:'doky', label:'Dokovací stanice', extra:[{k:'sn', label:'Sériové číslo dokovací stanice'}]},
-    {id:'monitor', label:'Monitor'},
+    {id:'monitor', label:'Monitor', extra:[{k:'inv', label:'Inventární číslo monitoru'}, {k:'sn', label:'Sériové číslo monitoru'}]},
     {id:'telefon_hw', label:'Telefon (kontrola funkčnosti kontaktů)', extra:[{k:'inv', label:'Inventární číslo mobilu'}, {k:'sn', label:'Sériové číslo mobilu'}]},
   ]},
   { id:'vybaveni_kancelare', label:'Vybavení kanceláře', owner:'admin', tab:'provoz', items:[
@@ -710,6 +710,7 @@ function emptyChecklist(){
 function checklistTotals(checklist, category, tab){
   let total = 0, done = 0;
   checklistSectionsForCategory(category, tab).forEach(s => s.items.forEach(it => {
+    if(checklist[it.id] && checklist[it.id].na) return;      // vyřazená položka se do postupu nepočítá
     total++;
     if(checklist[it.id] && checklist[it.id].checked) done++;
   }));
@@ -3279,7 +3280,8 @@ function renderChecklist(r, pct, complete, tab){
       const items = sec.items;
       const editable = sec.owner === role || role === 'hr' && sec.owner==='hr';
       const locked = role !== 'hr' && sec.owner !== role;
-      const doneCount = items.filter(it => r.checklist[it.id] && r.checklist[it.id].checked).length;
+      const activeItems = items.filter(it => !(r.checklist[it.id] && r.checklist[it.id].na));
+      const doneCount = activeItems.filter(it => r.checklist[it.id] && r.checklist[it.id].checked).length;
       const collapsedCls = state.collapsed[sec.id] ? 'collapsed' : '';
       const ruleFn = SECTION_RULES[sec.id];
       const ruleMsg = ruleFn ? ruleFn(r.checklist) : null;
@@ -3287,7 +3289,7 @@ function renderChecklist(r, pct, complete, tab){
       <div class="checklist-section ${locked?'locked':''}">
         <div class="checklist-section-head" data-toggle-section="${sec.id}">
           <h4>${esc(sec.label)}${role==='hr' ? `<span class="owner-tag">${OWNER_LABEL[sec.owner]}</span>` : ''}</h4>
-          <span class="checklist-section-count">${doneCount}/${items.length}</span>
+          <span class="checklist-section-count">${doneCount}/${activeItems.length}</span>
         </div>
         <div class="checklist-body ${collapsedCls}">
           ${ruleMsg ? `<div class="check-item-hint" style="background:var(--bronze-tint);color:var(--bronze-dark);padding:8px 10px;border-radius:var(--radius);margin:8px 0;font-style:normal;">⚠ ${esc(ruleMsg)}</div>` : ''}
@@ -3296,13 +3298,17 @@ function renderChecklist(r, pct, complete, tab){
             const dis = !editable;
             const noteOpen = (state.openItemNotes && state.openItemNotes[it.id]) || !!st.note;
             return `
-            <div class="check-item ${st.checked?'checked':''}">
-              <input type="checkbox" data-check="${it.id}" ${st.checked?'checked':''} ${dis?'disabled':''}>
+            <div class="check-item ${st.checked?'checked':''} ${st.na?'na':''}">
+              <input type="checkbox" data-check="${it.id}" ${st.checked?'checked':''} ${dis||st.na?'disabled':''}>
               <div style="flex:1;">
                 <div class="check-item-label">${esc(it.label)}</div>
                 ${it.hint ? `<div class="check-item-hint">${esc(it.hint)}</div>` : ''}
                 ${it.type==='check_value' ? `<input class="check-item-value" data-value="${it.id}" placeholder="${esc(it.valueLabel)}" value="${esc(st.value)}" ${dis?'disabled':''}>` : ''}
-                ${(it.extra || []).map(x => `<input class="check-item-value" data-extra="${it.id}:${x.k}" placeholder="${esc(x.label)}" title="${esc(x.label)}" value="${esc(st[x.k] || '')}" ${dis?'disabled':''}>`).join('')}
+                ${st.na ? `<div class="check-item-hint">Nepřiřazuje se – položka se nepočítá do postupu.</div>` : ''}
+                ${!st.na ? (it.extra || []).map(x => `<input class="check-item-value" data-extra="${it.id}:${x.k}" placeholder="${esc(x.label)}" title="${esc(x.label)}" value="${esc(st[x.k] || '')}" ${dis?'disabled':''}>`).join('') : ''}
+                ${!st.na && it.extra ? (st.more || []).map((m, mi) => `<div class="more-piece"><span class="more-piece-n">Kus ${mi+2}</span>${it.extra.map(x => `<input class="check-item-value" data-more="${it.id}:${mi}:${x.k}" placeholder="${esc(x.label)}" title="${esc(x.label)}" value="${esc(m[x.k] || '')}" ${dis?'disabled':''}>`).join('')}${dis ? '' : `<button type="button" class="flag-toggle" data-more-del="${it.id}:${mi}" title="Odebrat tento kus">✕</button>`}</div>`).join('') : ''}
+                ${!st.na && it.extra && editable ? `<button type="button" class="flag-toggle" data-more-add="${it.id}" style="margin-top:6px;margin-right:6px;">+ Přidat další kus</button>` : ''}
+                ${editable ? `<button type="button" class="flag-toggle" data-na="${it.id}" style="margin-top:6px;margin-right:6px;" title="Položka se tomuto uživateli nepřiřazuje a nepočítá se do postupu">${st.na ? '↩ Zase přiřadit' : '⊘ Nepřiřazuje se'}</button>` : ''}
                 ${editable ? `<button type="button" class="flag-toggle ${st.note?'active':''}" data-item-note-toggle="${it.id}" style="margin-top:6px;">📝 ${st.note ? 'Poznámka' : '+ Poznámka'}</button>` : (st.note ? `<div class="check-item-hint">📝 ${esc(st.note)}</div>` : '')}
                 ${editable && noteOpen ? `<textarea class="flag-note-input" data-item-note-input="${it.id}" placeholder="Interní poznámka pro administrátory (např. co je rozdělané)" style="margin-top:6px;min-height:44px;">${esc(st.note||'')}</textarea>` : ''}
               </div>
@@ -4200,6 +4206,41 @@ function attachHandlers(){
       if(el.disabled) return;
       const [id, k] = el.getAttribute('data-extra').split(':');
       state.currentRecord.checklist[id][k] = el.value.trim();
+      persistRecordOnly();
+    });
+  });
+
+  app.querySelectorAll('[data-na]').forEach(el => {
+    el.addEventListener('click', () => {
+      const id = el.getAttribute('data-na');
+      const st = state.currentRecord.checklist[id];
+      st.na = !st.na;
+      persistChecklistChange();
+      render();
+    });
+  });
+  app.querySelectorAll('[data-more-add]').forEach(el => {
+    el.addEventListener('click', () => {
+      const st = state.currentRecord.checklist[el.getAttribute('data-more-add')];
+      st.more = st.more || [];
+      st.more.push({});
+      persistRecordOnly();
+      render();
+    });
+  });
+  app.querySelectorAll('[data-more-del]').forEach(el => {
+    el.addEventListener('click', () => {
+      const [id, mi] = el.getAttribute('data-more-del').split(':');
+      state.currentRecord.checklist[id].more.splice(parseInt(mi, 10), 1);
+      persistRecordOnly();
+      render();
+    });
+  });
+  app.querySelectorAll('[data-more]').forEach(el => {
+    el.addEventListener('change', () => {
+      if(el.disabled) return;
+      const [id, mi, k] = el.getAttribute('data-more').split(':');
+      state.currentRecord.checklist[id].more[parseInt(mi, 10)][k] = el.value.trim();
       persistRecordOnly();
     });
   });
@@ -7059,6 +7100,7 @@ const HELP = [
  {g:'IT a provoz (stručně)',items:[
   ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.'],
   ['🖥️','Zařízení: inventární a sériová čísla','V checklistu <b>Připravený majetek</b> je u notebooku (inv. a sériové číslo PC), dokovací stanice (sériové číslo) a telefonu (inv. a sériové číslo mobilu) políčko pro čísla; v IT nastavení je telefonní číslo a nově <b>Tiskárna</b> (nastavení tisku).'],
+  ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a nepočítá se do postupu (ani do pruhu v rejstříku); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
   ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],
   ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> v rejstříku přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.']]},
  {g:'Nastavení (⚙)',items:[
