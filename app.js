@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.6';
+const APP_VERSION = '2026-12-08.7';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -1604,6 +1604,7 @@ function renderList(){
         ${canCreate ? `<button class="btn btn-ghost" id="btn-import-upload">Vytěžit podklady</button><input type="file" id="import-file-input" accept=".xlsx,.xls,.json" multiple style="display:none;">` : ''}
         ${canCreate && organigramConfigured() ? `<button class="btn btn-ghost" id="btn-import-organigram">Stáhnout nové z organigramu</button>` : ''}
         ${!state.employeeMode ? `<button class="btn btn-ghost" id="btn-it-import" title="Načte z CSV tabulky IT inventární a sériová čísla, telefonní čísla a tiskárnu k osobám v rejstříku">Načíst tabulku IT</button><input type="file" id="it-file-input" accept=".csv,text/csv" style="display:none;">` : ''}
+        ${!state.employeeMode ? `<button class="btn btn-ghost" id="btn-it-export" title="Vygeneruje CSV tabulku IT (JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, stav, POZN) pro osoby ze zobrazeného seznamu se začatým IT checklistem">Vygenerovat tabulku IT</button>` : ''}
         <button class="btn btn-ghost refresh-btn" data-refresh title="Aktualizovat – načte aktuální stav z databáze (např. po odeslání dotazníku zaměstnancem)" aria-label="Aktualizovat">↻</button>
         ${canCreate ? `<button class="btn btn-primary" id="btn-new">+ Nový nástup</button>` : ''}
       </div>
@@ -3672,6 +3673,8 @@ function attachHandlers(){
   if(quickWipBtn) quickWipBtn.addEventListener('click', () => { state.colFilters.it = state.colFilters.it === 'wip' ? '' : 'wip'; render(); });
   const itImportBtn = document.getElementById('btn-it-import');
   if(itImportBtn) itImportBtn.addEventListener('click', () => document.getElementById('it-file-input').click());
+  const itExportBtn = document.getElementById('btn-it-export');
+  if(itExportBtn) itExportBtn.addEventListener('click', () => exportItTable(itExportBtn));
   const itFileInput = document.getElementById('it-file-input');
   if(itFileInput) itFileInput.addEventListener('change', async () => {
     const f = itFileInput.files && itFileInput.files[0];
@@ -4515,6 +4518,40 @@ function applyItRow(rec, row){
   if(row.mail && c.email && !c.email.value){ c.email.value = row.mail; check('email'); changes.push('e-mail: ' + row.mail); }
   if(/tisk/i.test(row.pozn) && c.tiskarna && !c.tiskarna.checked){ c.tiskarna.checked = true; changes.push('tiskárna'); }
   return changes;
+}
+// Export IT tabulky ve stejném formátu, v jakém IT tabulku vede a jaký umí načíst „Načíst tabulku IT“.
+// Bere osoby z aktuálně zobrazeného seznamu (respektuje filtry), které mají začatý IT checklist.
+async function exportItTable(btn){
+  const rows = getFilteredSortedRows().filter(e => (e.itDone || 0) > 0);
+  if(!rows.length){ showToast('V zobrazeném seznamu není nikdo se začatým IT checklistem.'); return; }
+  const label = btn ? btn.textContent : '';
+  const out = [];
+  try{
+    for(let i = 0; i < rows.length; i++){
+      if(btn) btn.textContent = `Připravuji… ${i+1}/${rows.length}`;
+      const e = rows[i], rec = await loadRecord(e.id), c = rec.checklist || {};
+      const pieces = (id, k) => {
+        const st = c[id]; if(!st || st.na) return '';
+        return [st[k]].concat((st.more || []).map(m => m[k])).map(v => String(v || '').trim()).filter(Boolean).join(' / ');
+      };
+      const tel = (c.telefon_cislo && !c.telefon_cislo.na && c.telefon_cislo.value) || '';
+      const mig = tel && /migrac/i.test(c.telefon_cislo.note || '') ? ' (z migrace)' : '';
+      const t = checklistTotals(c, rec.personal.kategorie, 'it');
+      out.push([
+        `${e.jmeno || ''} ${e.prijmeni || ''}`.trim(),
+        (c.email && c.email.value) || '',
+        pieces('telefon_hw', 'inv'), pieces('telefon_hw', 'sn'),
+        pieces('notebook', 'inv'), pieces('notebook', 'sn'),
+        pieces('doky', 'sn'),
+        tel + mig,
+        t.total > 0 && t.done >= t.total ? 'PRAVDA' : 'NEPRAVDA',
+        c.tiskarna && c.tiskarna.checked && !c.tiskarna.na ? 'tiskarna' : ''
+      ]);
+    }
+    downloadCsv(`prehled_nastupy_zarizeni_${new Date().toISOString().slice(0,10)}.csv`, ['JMENO','MAIL','MOBIL','MOBIL SN','PC','PC SN','DOKY SN','tel','stav','POZN'], out);
+    showToast(`Tabulka IT vygenerována (${out.length} osob).`);
+  }catch(err){ console.error(err); showToast('Tabulku se nepodařilo vygenerovat.'); }
+  if(btn) btn.textContent = label;
 }
 const PASSWORD_MIN_LENGTH = 10;
 function openChangePasswordModal(){
@@ -7238,7 +7275,8 @@ const HELP = [
   ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a nepočítá se do postupu (ani do pruhu v rejstříku); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
   ['⚡','Rychlý filtr Rozpracované','V pohledu IT a provoz je nad rejstříkem tlačítko <b>Rozpracované (počet)</b>: jedním kliknutím zobrazí jen lidi se začatým, ale nedokončeným IT checklistem, dalším kliknutím filtr zruší. Totéž nabízí filtr ve sloupci IT.'],
   ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],
-  ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> v rejstříku přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.']]},
+  ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> v rejstříku přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.'],
+  ['📤','Vygenerovat tabulku IT','Tlačítko <b>Vygenerovat tabulku IT</b> stáhne CSV ve stejném formátu, jaký umí načíst „Načíst tabulku IT“ (JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, stav, POZN). Zahrnuje osoby z právě zobrazeného seznamu (respektuje filtry), které mají začatý IT checklist. Stav je PRAVDA, když je IT checklist hotový. Je-li u zařízení více kusů, jsou čísla v jedné buňce oddělená „ / “. Vyřazené položky zůstanou prázdné.']]},
  {g:'Nastavení (⚙)',items:[
   ['⚙️','Přehled sekcí','Pracoviště, pozice, administrátoři systémů, nadřízení, pravidla pro stávající e-mail, <b>text e-mailu s odkazem</b>, <b>text e-mailu při vrácení k doplnění</b>, odbory/oddělení, pracovníci provozu, <b>adresy pracovišť</b> (ulice, PSČ, obec a okres; název pracoviště je jen popis) a kódy pracovišť pro Vemu, pevné hodnoty pro Vemu, kanceláře podle budovy, adresy systémů, kategorie a přiřazené systémy, <b>povinné položky personálního oddělení</b>. Sekce lze sbalit; změny se uloží tlačítkem Uložit.'],
   ['💾','Záloha a obnova','Stažení zálohy všech dat do souboru a její obnovení najdete v Nastavení. Zálohu doporučuji stáhnout před hromadným mazáním.'],
