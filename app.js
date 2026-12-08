@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.10';
+const APP_VERSION = '2026-12-08.11';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -716,6 +716,25 @@ function checklistTotals(checklist, category, tab){
   return {total, done};
 }
 
+// Postup IT checklistu rozdělený na tři části: Majetek (připravený majetek), Školení a Systémy (vše ostatní v IT checklistu).
+// Do rejstříku se ukládá jako řetězec „hotovo,celkem,hotovo,celkem,hotovo,celkem“ (itGroups).
+const IT_GROUPS = [['maj', 'Majetek', 'Připravený majetek'], ['sys', 'Systémy', 'Systémy a nastavení (účty, aplikace, Outlook, VITA, E-spis…)'], ['sko', 'Školení', 'Školení a BOZP']];
+function itGroupOf(sectionId){ return sectionId === 'majetek' ? 'maj' : sectionId === 'skoleni' ? 'sko' : 'sys'; }
+function itGroupTotals(checklist, category){
+  const g = { maj: [0, 0], sys: [0, 0], sko: [0, 0] };
+  checklistSectionsForCategory(category, 'it').forEach(s => s.items.forEach(it => {
+    const x = g[itGroupOf(s.id)]; x[1]++;
+    if(checklist[it.id] && (checklist[it.id].checked || checklist[it.id].na)) x[0]++;
+  }));
+  return g;
+}
+function setItCounts(entry, record){
+  const t = checklistTotals(record.checklist, record.personal.kategorie, 'it');
+  const g = itGroupTotals(record.checklist, record.personal.kategorie);
+  entry.itTotal = t.total; entry.itDone = t.done;
+  entry.itGroups = [g.maj, g.sys, g.sko].map(x => x.join(',')).join(',');
+}
+
 // Personální oddělení a zaměstnanec zapisují do stejných záznamů souběžně (zaměstnanec odešle dotazník, zatímco
 // má personální rejstřík nebo spis otevřený). Proto si pamatujeme, co jsme naposledy načetli/uložili (base),
 // a při uložení sloučíme: změněné jen u nás bereme od nás, ostatní z aktuálního stavu v databázi.
@@ -1242,6 +1261,20 @@ function dayWord(n){
   if(abs >= 2 && abs <= 4) return 'dny';
   return 'dní';
 }
+function itProgressCell(r){
+  const t = r.itTotal || 0, d = Math.min(r.itDone || 0, t), pct = t ? Math.round(d/t*100) : 0;
+  const nums = String(r.itGroups || '').split(',').map(Number);
+  if(state.role === 'admin' && nums.length === 6 && nums.every(n => !isNaN(n))){
+    const segs = IT_GROUPS.map(([k, label, title], i) => {
+      const gd = nums[i*2], gt = nums[i*2+1];
+      if(!gt) return `<div class="it-seg none" title="${esc(title)}: nepoužije se"><span class="it-seg-l">${label}</span><span class="it-seg-n">—</span></div>`;
+      const st = gd >= gt ? 'done' : gd > 0 ? 'wip' : 'todo';
+      return `<div class="it-seg ${st}" title="${esc(title)}: ${gd} z ${gt}"><span class="it-seg-l">${label}</span><span class="it-seg-n">${gd}/${gt}</span></div>`;
+    }).join('');
+    return `<div class="it-segs" title="Celkem ${d} z ${t} položek IT checklistu">${segs}</div>`;
+  }
+  return `<div class="it-bar" title="${d} z ${t} položek IT checklistu"><div class="progress-track"><div class="progress-fill ${t && d===t ? 'complete' : ''}" style="width:${pct}%"></div></div><span class="it-bar-n">${d}/${t}</span></div>`;
+}
 function urgencyChip(r){
   const complete = r.itTotal > 0 && r.itDone === r.itTotal;
   const days = daysUntil(r.datumNastupu);
@@ -1690,7 +1723,7 @@ function renderList(){
               <td>${esc(r.zdrojovyUrad || '—')}</td>
               <td>${esc(formatDate(r.datumNastupu)) || '—'}</td>
               ${state.role==='hr'?`<td>${personalChip(r)}</td>`:''}
-              <td>${(() => { const t = r.itTotal || 0, d = Math.min(r.itDone || 0, t), pct = t ? Math.round(d/t*100) : 0; return `<div class="it-bar" title="${d} z ${t} položek IT checklistu"><div class="progress-track"><div class="progress-fill ${t && d===t ? 'complete' : ''}" style="width:${pct}%"></div></div><span class="it-bar-n">${d}/${t}</span></div>`; })()}</td>
+              <td>${itProgressCell(r)}</td>
               ${state.role==='admin'?`<td>${urgencyChip(r)}</td><td>${adminList().length ? `<select data-list-assign="${r.id}"><option value="">— nepřiřazeno —</option>${adminList().map(a => `<option value="${esc(a)}" ${r.assignedAdmin===a?'selected':''}>${esc(a)}</option>`).join('')}</select>` : (r.assignedAdmin ? esc(r.assignedAdmin) : '<span style="color:var(--ink-faint);">—</span>')}</td>`:''}
               ${canCreate?`<td>${vemaCellHtml(r)}</td>
               <td style="text-align:right;"><button class="btn-delete-tiny" data-delete="${r.id}" title="Smazat spis">Smazat</button></td>`:''}
@@ -4606,8 +4639,7 @@ function openItImportModal(file){
             const ch = applyItRow(rec, p.row);
             if(ch.length){
               if(!(await saveRecord(p.entry.id, rec))) throw new Error('save');
-              const t = checklistTotals(rec.checklist, rec.personal.kategorie, 'it');
-              p.entry.itTotal = t.total; p.entry.itDone = t.done;
+              setItCounts(p.entry, rec);
             }
             report.push(`${p.entry.jmeno} ${p.entry.prijmeni}: ${ch.length ? ch.length + ' změn' : 'beze změny'}`);
           }catch(e){ console.error('IT import failed', p.entry.id, e); failed++; }
@@ -4676,9 +4708,7 @@ function syncIndexEntryFromCurrentRecord(){
   entry.datumNastupu = state.currentRecord.personal.datum_nastupu || entry.datumNastupu;
   entry.personalStatus = state.currentRecord.personalStatus;
   entry.assignedAdmin = state.currentRecord.assignedAdmin;
-  const {total, done} = checklistTotals(state.currentRecord.checklist, state.currentRecord.personal.kategorie, 'it');
-  entry.itTotal = total;
-  entry.itDone = done;
+  setItCounts(entry, state.currentRecord);
   return entry;
 }
 async function persistChecklistChange(){
@@ -4707,9 +4737,7 @@ async function persistCurrentRecord(){
     entry.assignedAdmin = state.currentRecord.assignedAdmin;
     entry.hrMissingCount = missingHrRequiredFields(state.currentRecord).length;
     entry.linkGeneratedAt = state.currentRecord.linkGeneratedAt || null;
-    const {total, done} = checklistTotals(state.currentRecord.checklist, state.currentRecord.personal.kategorie, 'it');
-    entry.itTotal = total;
-    entry.itDone = done;
+    setItCounts(entry, state.currentRecord);
     okIndex = await saveIndex();
   }
   if(okRecord && okIndex){
@@ -6412,6 +6440,7 @@ function openNewModal(){
     ensureSuggestedEmail(record);
     const {total, done} = checklistTotals(record.checklist, kategorie, 'it');
     const newEntry = { id, ref, jmeno, prijmeni, pozice, pracoviste, datumNastupu: datum, created: Date.now(), personalStatus:'draft', itTotal: total, itDone: done, hrMissingCount: missingHrRequiredFields(record).length, linkGeneratedAt: null };
+    setItCounts(newEntry, record);
     assignPersonalNumber(record, newEntry);
     state.index.push(newEntry);
     await saveIndex();
@@ -7149,7 +7178,7 @@ async function openDetail(id){
             const patch = [];
             JSON.parse(value).forEach(e => {
               const b = bm.get(e.id) || {}, p = { id: e.id };
-              ['itDone', 'itTotal', 'assignedAdmin', 'assignedOffice', 'assignedFacilityStaff'].forEach(k => { if(e[k] !== undefined && e[k] !== b[k]) p[k] = e[k]; });
+              ['itDone', 'itTotal', 'itGroups', 'assignedAdmin', 'assignedOffice', 'assignedFacilityStaff'].forEach(k => { if(e[k] !== undefined && e[k] !== b[k]) p[k] = e[k]; });
               if(Object.keys(p).length > 1) patch.push(p);
             });
             if(patch.length){ const { data, error } = await sb.rpc('it_index_patch', { p_patch: patch }); if(error) throw error; if(!data) throw new Error('Zápis do rejstříku byl zamítnut.'); }
@@ -7271,6 +7300,7 @@ const HELP = [
  {g:'IT a provoz (stručně)',items:[
   ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.'],
   ['🖥️','Zařízení: inventární a sériová čísla','V checklistu <b>Připravený majetek</b> je u notebooku (inv. a sériové číslo PC), dokovací stanice (sériové číslo) a telefonu (inv. a sériové číslo mobilu) políčko pro čísla; v IT nastavení je telefonní číslo a nově <b>Tiskárna</b> (nastavení tisku).'],
+  ['🎛','Stav částí IT checklistu v rejstříku','V pohledu IT a provoz je ve sloupci „IT a přístupy“ postup rozdělen do tří částí: <b>Majetek</b> (připravený majetek), <b>Systémy</b> (IT nastavení, účty a aplikace – Entra, Outlook, VITA, E-spis atd.) a <b>Školení</b>. Každá část je barevně označená: šedá = nic nehotovo, žlutá = rozpracováno, zelená = hotovo; číslo ukazuje splněno/celkem (vyřazené položky se počítají jako splněné). Najetím myší se zobrazí celý název části. Pohled personálního oddělení zůstává u jednoho celkového pruhu.'],
   ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a počítá se jako splněná (celkový počet položek zůstane stejný, pruh v rejstříku se tím doplní); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
   ['⚡','Rychlý filtr Rozpracované','V pohledu IT a provoz je nad rejstříkem tlačítko <b>Rozpracované (počet)</b>: jedním kliknutím zobrazí jen lidi se začatým, ale nedokončeným IT checklistem, dalším kliknutím filtr zruší. Totéž nabízí filtr ve sloupci IT.'],
   ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],

@@ -417,7 +417,7 @@ begin
            coalesce((select e || coalesce((
                select jsonb_object_agg(kv.key, kv.value)
                  from jsonb_each(pp) kv
-                where kv.key in ('itDone','itTotal','assignedAdmin','assignedOffice','assignedFacilityStaff')), '{}'::jsonb)
+                where kv.key in ('itDone','itTotal','itGroups','assignedAdmin','assignedOffice','assignedFacilityStaff')), '{}'::jsonb)
              from jsonb_array_elements(p_patch) pp where pp ->> 'id' = e ->> 'id' limit 1), e)
          ), '[]'::jsonb) into idx
     from jsonb_array_elements(idx) e;
