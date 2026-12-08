@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.3';
+const APP_VERSION = '2026-12-08.4';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -1547,6 +1547,7 @@ function getFilteredSortedRows(){
   if(cf.it){
     rows = rows.filter(r => {
       const complete = r.itTotal > 0 && r.itDone === r.itTotal;
+      if(cf.it === 'wip') return r.itTotal > 0 && r.itDone > 0 && !complete;
       return cf.it === 'complete' ? complete : !complete;
     });
   }
@@ -1590,12 +1591,14 @@ function renderList(){
   const admins = adminList();
   const cf = state.colFilters;
   const personalStatusOpts = [['', 'Vše'], ['draft', STATUS_LABEL.draft], ['submitted', STATUS_LABEL.submitted], ['returned', STATUS_LABEL.returned], ['reviewed', STATUS_LABEL.reviewed]];
-  const itStatusOpts = [['', 'Vše'], ['incomplete', 'Nedokončené'], ['complete', 'Dokončené']];
+  const itStatusOpts = [['', 'Vše'], ['wip', 'Rozpracované'], ['incomplete', 'Nedokončené'], ['complete', 'Dokončené']];
+  const wipCount = state.index.filter(r => r.itTotal > 0 && r.itDone > 0 && r.itDone < r.itTotal).length;
   const selectHtml = (attr, options, current) => `<select data-colfilter="${attr}" style="width:100%;font-size:12px;padding:4px 6px;">${options.map(([v,l]) => `<option value="${esc(v)}" ${current===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
   return `
     <div class="index-toolbar">
       <h2>Rejstřík nástupů</h2>
       <div style="display:flex;gap:8px;">
+        ${isAdmin ? `<button class="btn ${cf.it === 'wip' ? 'btn-primary' : 'btn-ghost'}" id="btn-quick-wip" title="Zobrazit jen osoby se začatým, ale nedokončeným IT checklistem">Rozpracované (${wipCount})</button>` : ''}
         ${canCreate ? `<button class="btn btn-ghost" id="btn-import-upload">Vytěžit podklady</button><input type="file" id="import-file-input" accept=".xlsx,.xls,.json" multiple style="display:none;">` : ''}
         ${canCreate && organigramConfigured() ? `<button class="btn btn-ghost" id="btn-import-organigram">Stáhnout nové z organigramu</button>` : ''}
         ${!state.employeeMode ? `<button class="btn btn-ghost" id="btn-it-import" title="Načte z CSV tabulky IT inventární a sériová čísla, telefonní čísla a tiskárnu k osobám v rejstříku">Načíst tabulku IT</button><input type="file" id="it-file-input" accept=".csv,text/csv" style="display:none;">` : ''}
@@ -3663,6 +3666,8 @@ function attachHandlers(){
   if(importUploadBtn) importUploadBtn.addEventListener('click', () => {
     document.getElementById('import-file-input').click();
   });
+  const quickWipBtn = document.getElementById('btn-quick-wip');
+  if(quickWipBtn) quickWipBtn.addEventListener('click', () => { state.colFilters.it = state.colFilters.it === 'wip' ? '' : 'wip'; render(); });
   const itImportBtn = document.getElementById('btn-it-import');
   if(itImportBtn) itImportBtn.addEventListener('click', () => document.getElementById('it-file-input').click());
   const itFileInput = document.getElementById('it-file-input');
@@ -7101,6 +7106,7 @@ const HELP = [
   ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.'],
   ['🖥️','Zařízení: inventární a sériová čísla','V checklistu <b>Připravený majetek</b> je u notebooku (inv. a sériové číslo PC), dokovací stanice (sériové číslo) a telefonu (inv. a sériové číslo mobilu) políčko pro čísla; v IT nastavení je telefonní číslo a nově <b>Tiskárna</b> (nastavení tisku).'],
   ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a nepočítá se do postupu (ani do pruhu v rejstříku); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
+  ['⚡','Rychlý filtr Rozpracované','V pohledu IT a provoz je nad rejstříkem tlačítko <b>Rozpracované (počet)</b>: jedním kliknutím zobrazí jen lidi se začatým, ale nedokončeným IT checklistem, dalším kliknutím filtr zruší. Totéž nabízí filtr ve sloupci IT.'],
   ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],
   ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> v rejstříku přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.']]},
  {g:'Nastavení (⚙)',items:[
