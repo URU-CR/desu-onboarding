@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.1';
+const APP_VERSION = '2026-12-08.2';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -1674,7 +1674,7 @@ function renderList(){
           ${rows.map(r => {
             const isReviewed = (r.personalStatus||'draft') === 'reviewed';
             return `
-            <tr class="index-row" data-open="${r.id}">
+            <tr class="index-row ${isAdmin && r.itTotal > 0 && r.itDone > 0 && r.itDone < r.itTotal ? 'it-wip' : ''}" data-open="${r.id}">
               ${canCreate ? `<td><input type="checkbox" data-export-select="${r.id}" ${state.selectedExport[r.id]?'checked':''} ${isReviewed?'':'disabled'}></td>` : ''}
               ${isAdmin ? `<td><input type="checkbox" data-assign-select="${r.id}" ${state.selectedAssign[r.id]?'checked':''}></td>` : ''}
               ${canCreate ? `<td style="text-align:center;"><button class="btn-quickedit-icon" data-quickedit="${r.id}" title="Rychle doplnit základní údaje">✎</button></td>` : ''}
@@ -1684,7 +1684,7 @@ function renderList(){
               <td>${esc(r.zdrojovyUrad || '—')}</td>
               <td>${esc(formatDate(r.datumNastupu)) || '—'}</td>
               ${state.role==='hr'?`<td>${personalChip(r)}</td>`:''}
-              <td>${chip(r.itDone === r.itTotal && r.itTotal>0, `${r.itDone||0}/${r.itTotal||0}`)}</td>
+              <td>${(() => { const t = r.itTotal || 0, d = Math.min(r.itDone || 0, t), pct = t ? Math.round(d/t*100) : 0; return `<div class="it-bar" title="${d} z ${t} položek IT checklistu"><div class="progress-track"><div class="progress-fill ${t && d===t ? 'complete' : ''}" style="width:${pct}%"></div></div><span class="it-bar-n">${d}/${t}</span></div>`; })()}</td>
               ${state.role==='admin'?`<td>${urgencyChip(r)}</td><td>${adminList().length ? `<select data-list-assign="${r.id}"><option value="">— nepřiřazeno —</option>${adminList().map(a => `<option value="${esc(a)}" ${r.assignedAdmin===a?'selected':''}>${esc(a)}</option>`).join('')}</select>` : (r.assignedAdmin ? esc(r.assignedAdmin) : '<span style="color:var(--ink-faint);">—</span>')}</td>`:''}
               ${canCreate?`<td>${vemaCellHtml(r)}</td>
               <td style="text-align:right;"><button class="btn-delete-tiny" data-delete="${r.id}" title="Smazat spis">Smazat</button></td>`:''}
@@ -7059,6 +7059,7 @@ const HELP = [
  {g:'IT a provoz (stručně)',items:[
   ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.'],
   ['🖥️','Zařízení: inventární a sériová čísla','V checklistu <b>Připravený majetek</b> je u notebooku (inv. a sériové číslo PC), dokovací stanice (sériové číslo) a telefonu (inv. a sériové číslo mobilu) políčko pro čísla; v IT nastavení je telefonní číslo a nově <b>Tiskárna</b> (nastavení tisku).'],
+  ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],
   ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> v rejstříku přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.']]},
  {g:'Nastavení (⚙)',items:[
   ['⚙️','Přehled sekcí','Pracoviště, pozice, administrátoři systémů, nadřízení, pravidla pro stávající e-mail, <b>text e-mailu s odkazem</b>, <b>text e-mailu při vrácení k doplnění</b>, odbory/oddělení, pracovníci provozu, <b>adresy pracovišť</b> (ulice, PSČ, obec a okres; název pracoviště je jen popis) a kódy pracovišť pro Vemu, pevné hodnoty pro Vemu, kanceláře podle budovy, adresy systémů, kategorie a přiřazené systémy, <b>povinné položky personálního oddělení</b>. Sekce lze sbalit; změny se uloží tlačítkem Uložit.'],
