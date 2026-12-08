@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.12';
+const APP_VERSION = '2026-12-08.13';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -1725,7 +1725,7 @@ function renderList(){
           ${rows.map(r => {
             const isReviewed = (r.personalStatus||'draft') === 'reviewed';
             return `
-            <tr class="index-row ${isAdmin && r.itTotal > 0 && r.itDone > 0 && r.itDone < r.itTotal ? 'it-wip' : ''}" data-open="${r.id}">
+            <tr class="index-row" data-open="${r.id}">
               ${canCreate ? `<td><input type="checkbox" data-export-select="${r.id}" ${state.selectedExport[r.id]?'checked':''} ${isReviewed?'':'disabled'}></td>` : ''}
               ${isAdmin ? `<td><input type="checkbox" data-assign-select="${r.id}" ${state.selectedAssign[r.id]?'checked':''}></td>` : ''}
               ${canCreate ? `<td style="text-align:center;"><button class="btn-quickedit-icon" data-quickedit="${r.id}" title="Rychle doplnit základní údaje">✎</button></td>` : ''}
@@ -7315,7 +7315,7 @@ const HELP = [
   ['🎛','Stav částí IT checklistu v rejstříku','V pohledu IT a provoz je ve sloupci „IT a přístupy“ postup rozdělen do tří částí: <b>Majetek</b> (připravený majetek), <b>Systémy</b> (IT nastavení, účty a aplikace – Entra, Outlook, VITA, E-spis atd.) a <b>Školení</b>. Každá část je barevně označená: šedá = nic nehotovo, žlutá = rozpracováno, zelená = hotovo; číslo ukazuje splněno/celkem (vyřazené položky se počítají jako splněné). Najetím myší se zobrazí celý název části. Pod záhlavím sloupce jsou tři rozbalovací filtry, po jednom pro každou část (Nehotové / Nezačaté / Rozpracované / Hotové); lze je kombinovat – např. Majetek: Hotové a Systémy: Nehotové. Tlačítko <b>Rozpracované</b> nad seznamem filtruje podle celkového postupu. Pohled personálního oddělení zůstává u jednoho celkového pruhu.'],
   ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a počítá se jako splněná (celkový počet položek zůstane stejný, pruh v rejstříku se tím doplní); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
   ['⚡','Rychlý filtr Rozpracované','V pohledu IT a provoz je nad rejstříkem tlačítko <b>Rozpracované (počet)</b>: jedním kliknutím zobrazí jen lidi se začatým, ale nedokončeným IT checklistem, dalším kliknutím filtr zruší. Totéž nabízí filtr ve sloupci IT.'],
-  ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],
+  ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz je místo jednoho pruhu stav rozdělen na tři barevná pole (Majetek, Systémy, Školení), takže je hned vidět, kde je třeba dokončit práci.'],
   ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> (v pohledu IT a provoz) přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.'],
   ['📤','Vygenerovat tabulku IT','Tlačítko <b>Vygenerovat tabulku IT</b> (v pohledu IT a provoz, vedle načtení tabulky) stáhne CSV ve stejném formátu, jaký umí načíst „Načíst tabulku IT“ (JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, stav, POZN). Zahrnuje osoby z právě zobrazeného seznamu (respektuje filtry), které mají začatý IT checklist. Stav je PRAVDA, když je IT checklist hotový. Je-li u zařízení více kusů, jsou čísla v jedné buňce oddělená „ / “. Vyřazené položky zůstanou prázdné.']]},
  {g:'Nastavení (⚙)',items:[
