@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.11';
+const APP_VERSION = '2026-12-08.12';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -1585,6 +1585,16 @@ function getFilteredSortedRows(){
       return cf.it === 'complete' ? complete : !complete;
     });
   }
+  if(state.role === 'admin') IT_GROUPS.forEach(([k], i) => {
+    const f = cf['it' + k]; if(!f) return;
+    rows = rows.filter(r => {
+      const n = String(r.itGroups || '').split(',').map(Number);
+      if(n.length !== 6 || n.some(isNaN)) return false;
+      const d = n[i*2], t = n[i*2+1];
+      if(!t) return false;
+      return f === 'done' ? d >= t : f === 'todo' ? d === 0 : f === 'wip' ? d > 0 && d < t : d < t;   // open = nehotové (nezačaté i rozpracované)
+    });
+  });
   if(state.role === 'admin' && cf.assigned){
     if(cf.assigned === '__unassigned__') rows = rows.filter(r => !r.assignedAdmin);
     else rows = rows.filter(r => r.assignedAdmin === cf.assigned);
@@ -1704,7 +1714,9 @@ function renderList(){
           <th>${selectHtml('zdrojovyUrad', [['','Vše'], ...ZDROJOVE_URADY.map(z=>[z,z])], cf.zdrojovyUrad)}</th>
           <th></th>
           ${state.role==='hr'?`<th>${selectHtml('personal', personalStatusOpts, cf.personal)}</th>`:''}
-          <th>${selectHtml('it', itStatusOpts, cf.it)}</th>
+          <th>${state.role === 'admin'
+            ? `<div class="it-segs">${IT_GROUPS.map(([k, label, title]) => `<div style="flex:1;min-width:0;" title="${esc(title)}">${selectHtml('it' + k, [['', label], ['open', 'Nehotové'], ['todo', 'Nezačaté'], ['wip', 'Rozpracované'], ['done', 'Hotové']], cf['it' + k] || '')}</div>`).join('')}</div>`
+            : selectHtml('it', itStatusOpts, cf.it)}</th>
           ${isAdmin?`<th></th><th>${selectHtml('assigned', [['','Vše'], ['__unassigned__','Nepřiřazeno'], ...admins.map(a=>[a,a])], cf.assigned)}</th>`:''}
           ${canCreate?'<th></th><th></th>':''}
         </tr>
@@ -3363,7 +3375,7 @@ function attachHandlers(){
   attachFileHandlers();
 
   app.querySelectorAll('[data-role]').forEach(el => {
-    el.addEventListener('click', () => guardSettingsLeave(() => { state.role = el.getAttribute('data-role'); state.view='list'; state.colFilters = {pozice:'', pracoviste:'', personal:'', it:'', assigned:''}; render(); }));
+    el.addEventListener('click', () => guardSettingsLeave(() => { state.role = el.getAttribute('data-role'); state.view='list'; state.colFilters = {pozice:'', pracoviste:'', personal:'', it:'', assigned:'', itmaj:'', itsys:'', itsko:''}; render(); }));
   });
 
   const newBtn = document.getElementById('btn-new');
@@ -7300,7 +7312,7 @@ const HELP = [
  {g:'IT a provoz (stručně)',items:[
   ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.'],
   ['🖥️','Zařízení: inventární a sériová čísla','V checklistu <b>Připravený majetek</b> je u notebooku (inv. a sériové číslo PC), dokovací stanice (sériové číslo) a telefonu (inv. a sériové číslo mobilu) políčko pro čísla; v IT nastavení je telefonní číslo a nově <b>Tiskárna</b> (nastavení tisku).'],
-  ['🎛','Stav částí IT checklistu v rejstříku','V pohledu IT a provoz je ve sloupci „IT a přístupy“ postup rozdělen do tří částí: <b>Majetek</b> (připravený majetek), <b>Systémy</b> (IT nastavení, účty a aplikace – Entra, Outlook, VITA, E-spis atd.) a <b>Školení</b>. Každá část je barevně označená: šedá = nic nehotovo, žlutá = rozpracováno, zelená = hotovo; číslo ukazuje splněno/celkem (vyřazené položky se počítají jako splněné). Najetím myší se zobrazí celý název části. Pohled personálního oddělení zůstává u jednoho celkového pruhu.'],
+  ['🎛','Stav částí IT checklistu v rejstříku','V pohledu IT a provoz je ve sloupci „IT a přístupy“ postup rozdělen do tří částí: <b>Majetek</b> (připravený majetek), <b>Systémy</b> (IT nastavení, účty a aplikace – Entra, Outlook, VITA, E-spis atd.) a <b>Školení</b>. Každá část je barevně označená: šedá = nic nehotovo, žlutá = rozpracováno, zelená = hotovo; číslo ukazuje splněno/celkem (vyřazené položky se počítají jako splněné). Najetím myší se zobrazí celý název části. Pod záhlavím sloupce jsou tři rozbalovací filtry, po jednom pro každou část (Nehotové / Nezačaté / Rozpracované / Hotové); lze je kombinovat – např. Majetek: Hotové a Systémy: Nehotové. Tlačítko <b>Rozpracované</b> nad seznamem filtruje podle celkového postupu. Pohled personálního oddělení zůstává u jednoho celkového pruhu.'],
   ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a počítá se jako splněná (celkový počet položek zůstane stejný, pruh v rejstříku se tím doplní); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
   ['⚡','Rychlý filtr Rozpracované','V pohledu IT a provoz je nad rejstříkem tlačítko <b>Rozpracované (počet)</b>: jedním kliknutím zobrazí jen lidi se začatým, ale nedokončeným IT checklistem, dalším kliknutím filtr zruší. Totéž nabízí filtr ve sloupci IT.'],
   ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],
