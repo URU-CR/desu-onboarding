@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.9';
+const APP_VERSION = '2026-12-08.10';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -709,9 +709,9 @@ function emptyChecklist(){
 function checklistTotals(checklist, category, tab){
   let total = 0, done = 0;
   checklistSectionsForCategory(category, tab).forEach(s => s.items.forEach(it => {
-    if(checklist[it.id] && checklist[it.id].na) return;      // vyřazená položka se do postupu nepočítá
     total++;
-    if(checklist[it.id] && checklist[it.id].checked) done++;
+    // „Nepřiřazuje se“ se počítá jako splněná položka – celkový počet položek zůstává stejný
+    if(checklist[it.id] && (checklist[it.id].checked || checklist[it.id].na)) done++;
   }));
   return {total, done};
 }
@@ -3285,8 +3285,8 @@ function renderChecklist(r, pct, complete, tab){
       const items = sec.items;
       const editable = sec.owner === role || role === 'hr' && sec.owner==='hr';
       const locked = role !== 'hr' && sec.owner !== role;
-      const activeItems = items.filter(it => !(r.checklist[it.id] && r.checklist[it.id].na));
-      const doneCount = activeItems.filter(it => r.checklist[it.id] && r.checklist[it.id].checked).length;
+      const activeItems = items;
+      const doneCount = items.filter(it => r.checklist[it.id] && (r.checklist[it.id].checked || r.checklist[it.id].na)).length;
       const collapsedCls = state.collapsed[sec.id] ? 'collapsed' : '';
       const ruleFn = SECTION_RULES[sec.id];
       const ruleMsg = ruleFn ? ruleFn(r.checklist) : null;
@@ -3309,11 +3309,11 @@ function renderChecklist(r, pct, complete, tab){
                 <div class="check-item-label">${esc(it.label)}</div>
                 ${it.hint ? `<div class="check-item-hint">${esc(it.hint)}</div>` : ''}
                 ${it.type==='check_value' ? `<input class="check-item-value" data-value="${it.id}" placeholder="${esc(it.valueLabel)}" value="${esc(st.value)}" ${dis?'disabled':''}>` : ''}
-                ${st.na ? `<div class="check-item-hint">Nepřiřazuje se – položka se nepočítá do postupu.</div>` : ''}
+                ${st.na ? `<div class="check-item-hint">Nepřiřazuje se – položka se počítá jako splněná.</div>` : ''}
                 ${!st.na ? (it.extra || []).map(x => `<input class="check-item-value" data-extra="${it.id}:${x.k}" placeholder="${esc(x.label)}" title="${esc(x.label)}" value="${esc(st[x.k] || '')}" ${dis?'disabled':''}>`).join('') : ''}
                 ${!st.na && it.extra ? (st.more || []).map((m, mi) => `<div class="more-piece"><span class="more-piece-n">Kus ${mi+2}</span>${it.extra.map(x => `<input class="check-item-value" data-more="${it.id}:${mi}:${x.k}" placeholder="${esc(x.label)}" title="${esc(x.label)}" value="${esc(m[x.k] || '')}" ${dis?'disabled':''}>`).join('')}${dis ? '' : `<button type="button" class="flag-toggle" data-more-del="${it.id}:${mi}" title="Odebrat tento kus">✕</button>`}</div>`).join('') : ''}
                 ${!st.na && it.extra && editable ? `<button type="button" class="flag-toggle" data-more-add="${it.id}" style="margin-top:6px;margin-right:6px;">+ Přidat další kus</button>` : ''}
-                ${editable ? `<button type="button" class="flag-toggle" data-na="${it.id}" style="margin-top:6px;margin-right:6px;" title="Položka se tomuto uživateli nepřiřazuje a nepočítá se do postupu">${st.na ? '↩ Zase přiřadit' : '⊘ Nepřiřazuje se'}</button>` : ''}
+                ${editable ? `<button type="button" class="flag-toggle" data-na="${it.id}" style="margin-top:6px;margin-right:6px;" title="Položka se tomuto uživateli nepřiřazuje a počítá se jako splněná">${st.na ? '↩ Zase přiřadit' : '⊘ Nepřiřazuje se'}</button>` : ''}
                 ${editable ? `<button type="button" class="flag-toggle ${st.note?'active':''}" data-item-note-toggle="${it.id}" style="margin-top:6px;">📝 ${st.note ? 'Poznámka' : '+ Poznámka'}</button>` : (st.note ? `<div class="check-item-hint">📝 ${esc(st.note)}</div>` : '')}
                 ${editable && noteOpen ? `<textarea class="flag-note-input" data-item-note-input="${it.id}" placeholder="Interní poznámka pro administrátory (např. co je rozdělané)" style="margin-top:6px;min-height:44px;">${esc(st.note||'')}</textarea>` : ''}
               </div>
@@ -7271,7 +7271,7 @@ const HELP = [
  {g:'IT a provoz (stručně)',items:[
   ['💻','Přiřazení administrátora','V pohledu IT a provoz lze spisy hromadně přiřadit administrátorovi systémů. Záložky <b>IT a přístupy</b> a <b>Provoz</b> obsahují checklisty podle kategorie zaměstnance.'],
   ['🖥️','Zařízení: inventární a sériová čísla','V checklistu <b>Připravený majetek</b> je u notebooku (inv. a sériové číslo PC), dokovací stanice (sériové číslo) a telefonu (inv. a sériové číslo mobilu) políčko pro čísla; v IT nastavení je telefonní číslo a nově <b>Tiskárna</b> (nastavení tisku).'],
-  ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a nepočítá se do postupu (ani do pruhu v rejstříku); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
+  ['⊘','Vyřadit položku, přidat další kus','U každé položky checklistu je tlačítko <b>⊘ Nepřiřazuje se</b> – položka se uživateli nepřiřazuje, zešedne a počítá se jako splněná (celkový počet položek zůstane stejný, pruh v rejstříku se tím doplní); <b>↩ Zase přiřadit</b> ji vrátí. U <b>připraveného majetku</b> (notebook, dokovací stanice, monitor, telefon) tlačítko <b>+ Přidat další kus</b> přidá další sadu polí s inventárním a sériovým číslem (např. druhý notebook); kus lze odebrat křížkem. Položka se odškrtává jednou za všechny kusy. Načtení tabulky IT vyplňuje první kus.'],
   ['⚡','Rychlý filtr Rozpracované','V pohledu IT a provoz je nad rejstříkem tlačítko <b>Rozpracované (počet)</b>: jedním kliknutím zobrazí jen lidi se začatým, ale nedokončeným IT checklistem, dalším kliknutím filtr zruší. Totéž nabízí filtr ve sloupci IT.'],
   ['📊','Postup IT v rejstříku','Ve sloupci IT je barevný pruh s počtem hotových položek checklistu (bronzový = rozpracováno, zelený = hotovo). V pohledu IT a provoz jsou navíc <b>rozpracovaní lidé podbarvení</b> (začatý, ale nedokončený checklist), takže je hned vidět, kde je třeba dokončit práci.'],
   ['📥','Načíst tabulku IT','Tlačítko <b>Načíst tabulku IT</b> (v pohledu IT a provoz) přečte CSV, které si vede IT (sloupce JMENO, MAIL, MOBIL, MOBIL SN, PC, PC SN, DOKY SN, tel, POZN). Osoby se párují podle jména (případně podle e-mailu), prázdné řádky se přeskočí. Do checklistu se doplní čísla zařízení, telefonní číslo (poznámka „z migrace“ se uloží k položce) a tiskárna (pokud POZN obsahuje „tiskárna“), položky se zaškrtnou. Nenalezené osoby se vypíšou. Načíst lze opakovaně – hodnoty z tabulky přepíšou dosavadní.'],
