@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-08.13';
+const APP_VERSION = '2026-12-09.1';
 const STORAGE_INDEX_KEY = 'onboarding:index';
 const STORAGE_INFO_KEY = 'onboarding:info-content';
 const STORAGE_SETTINGS_KEY = 'onboarding:settings';
@@ -1309,9 +1309,33 @@ const DATALIST_OPTIONS = {
   jazyky: ['Angličtina','Němčina','Francouzština','Španělština','Ruština','Italština','Polština','Slovenština','Ukrajinština','Portugalština','Čínština','Japonština','Arabština'],
 };
 
+// Rozdělení jména z organigramu / tabulky ve tvaru „Příjmení Jméno“ (u víc jmen „Příjmení Jméno Jméno“), tituly
+// kdekoli (před i za, s čárkou i bez): „Hübschmanová Jana Mgr.“, „Batalova Oksana, Mgr.“, „Mgr. Novák Petr, Ph.D.“
+const NAME_TITLES_PRE = new Set(['mgr','bc','ing','dr','judr','phdr','rndr','mudr','mvdr','pharmdr','thdr','paeddr','prof','doc','arch','mga','bca','ingarch','et']);
+const NAME_TITLES_POST = new Set(['phd','csc','drsc','mba','dis','llm','msc','bba','mpa','dba']);
+const nameTok = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[.,]/g,'');
+function splitPersonName(raw){
+  const pre = [], post = [], rest = [];
+  String(raw||'').split(',').forEach((part, pi) => {
+    part.trim().split(/\s+/).filter(Boolean).forEach(tok => {
+      const n = nameTok(tok), t = tok.replace(/,$/,'');
+      if(!n) return;
+      if(NAME_TITLES_POST.has(n)) post.push(t);
+      else if(NAME_TITLES_PRE.has(n)) pre.push(t);                                                   // Mgr., Ing., Bc. … patří před jméno, i když je organigram píše za jméno
+      else if(pi > 0) post.push(t);                                                                  // neznámý token za čárkou = titul
+      else rest.push(tok);
+    });
+  });
+  let jmeno = '', prijmeni = '';
+  if(rest.length >= 2){ prijmeni = rest[0]; jmeno = rest.slice(1).join(' '); }   // „Příjmení Jméno [Jméno]“
+  else if(rest.length === 1) prijmeni = rest[0];
+  return { jmeno, prijmeni, titul_pred: pre.join(' '), titul_za: post.join(' ') };
+}
 function suggestedEmail(jmeno, prijmeni){
   const strip = s => (s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/[^a-z]/g,'');
-  const j = strip(jmeno), p = strip(prijmeni);
+  // e-mail je jmeno.prijmeni: u více křestních jmen se bere první, tituly (Mgr., Ing. …) se nikdy nepoužijí
+  const firstGiven = String(jmeno||'').trim().split(/\s+/).find(t => !NAME_TITLES_PRE.has(nameTok(t)) && !NAME_TITLES_POST.has(nameTok(t))) || '';
+  const j = strip(firstGiven), p = strip(prijmeni);
   if(!j || !p) return '';
   return `${j}.${p}@uru.gov.cz`;
 }
@@ -4938,18 +4962,10 @@ const IMPORT_FIELD_TARGETS = [
   { key:'jmeno', label:'Jméno', apply:(r,v) => { r.personal.jmeno = String(v||'').trim(); } },
   { key:'prijmeni', label:'Příjmení', apply:(r,v) => { r.personal.prijmeni = String(v||'').trim(); } },
   { key:'plne_jmeno', label:'Příjmení Jméno, Titul (rozdělit automaticky)', apply:(r,v) => {
-      const raw = String(v||'').trim();
-      const parts = raw.split(',');
-      const namePart = (parts[0]||'').trim();
-      const titlePart = parts.slice(1).join(',').trim();
-      if(titlePart) r.personal.titul_pred = titlePart;
-      const tokens = namePart.split(/\s+/).filter(Boolean);
-      if(tokens.length >= 2){
-        r.personal.jmeno = tokens[tokens.length-1];
-        r.personal.prijmeni = tokens.slice(0,-1).join(' ');
-      } else if(tokens.length === 1){
-        r.personal.prijmeni = tokens[0];
-      }
+      const n = splitPersonName(v);
+      if(n.titul_pred) r.personal.titul_pred = n.titul_pred;
+      if(n.titul_za) r.personal.titul_za = n.titul_za;
+      r.personal.jmeno = n.jmeno; r.personal.prijmeni = n.prijmeni;
     }
   },
   { key:'titul_pred', label:'Titul (před jménem)', apply:(r,v) => { r.personal.titul_pred = String(v||'').trim(); } },
@@ -5056,14 +5072,7 @@ async function readJsonOrgFile(file){
   const rows = [];
   Object.values(people).forEach(p => {
     if(!p || p.src === 'DESÚ') return;
-    const raw = String(p.name||'').trim();
-    const parts = raw.split(',');
-    const namePart = (parts[0]||'').trim();
-    const titlePart = parts.slice(1).join(',').trim();
-    const tokens = namePart.split(/\s+/).filter(Boolean);
-    let jmeno = '', prijmeni = '';
-    if(tokens.length >= 2){ jmeno = tokens[tokens.length-1]; prijmeni = tokens.slice(0,-1).join(' '); }
-    else if(tokens.length === 1){ prijmeni = tokens[0]; }
+    const nm = splitPersonName(p.name), jmeno = nm.jmeno, prijmeni = nm.prijmeni, titlePart = nm.titul_pred;
     const info = personToUnit[p.id];
     const odbor = info ? info.unit.name : '';
     const pracoviste = info ? resolveLoc(info.unit.id) : '';
@@ -5108,21 +5117,14 @@ async function fetchFreshOrganigramPeople(){
 // Sestaví {headers, rows, mapping, groupColIdx} pro import-mapping stránku z už vyfiltrovaného
 // seznamu osob (viz fetchFreshOrganigramPeople — tady se jen staví řádky tabulky).
 function organigramPeopleToImportRows(fresh){
-  const headers = ['ID (organigram)', 'Příjmení', 'Jméno', 'Titul', 'Původ', 'Odbor / oddělení', 'Pracoviště', 'Pozice', 'Úvazek', 'Nadřízený', 'Režim zaměstnání', 'Vedoucí pozice', 'Stupeň řízení', 'Platová třída'];
+  const headers = ['ID (organigram)', 'Příjmení', 'Jméno', 'Titul', 'Původ', 'Odbor / oddělení', 'Pracoviště', 'Pozice', 'Úvazek', 'Nadřízený', 'Režim zaměstnání', 'Vedoucí pozice', 'Stupeň řízení', 'Platová třída', 'Titul za jménem'];
   const rows = fresh.map(p => {
-    const raw = String(p.name||'').trim();
-    const parts = raw.split(',');
-    const namePart = (parts[0]||'').trim();
-    const titlePart = parts.slice(1).join(',').trim();
-    const tokens = namePart.split(/\s+/).filter(Boolean);
-    let jmeno = '', prijmeni = '';
-    if(tokens.length >= 2){ jmeno = tokens[tokens.length-1]; prijmeni = tokens.slice(0,-1).join(' '); }
-    else if(tokens.length === 1){ prijmeni = tokens[0]; }
-    return [p.person_id, prijmeni, jmeno, titlePart, p.src||'', p.unit_path||'', p.location_name||'', capitalizeFirst(p.position_label||''), p.fte != null ? p.fte : '', p.supervisor_name||'', p.employment_type||'', p.position_kind==='head' ? 'Ano' : 'Ne', p.position_kind==='head' && p.management_level ? p.management_level : '', p.pay_grade != null ? p.pay_grade : ''];
+    const nm = splitPersonName(p.name), jmeno = nm.jmeno, prijmeni = nm.prijmeni, titlePart = nm.titul_pred;
+    return [p.person_id, prijmeni, jmeno, titlePart, p.src||'', p.unit_path||'', p.location_name||'', capitalizeFirst(p.position_label||''), p.fte != null ? p.fte : '', p.supervisor_name||'', p.employment_type||'', p.position_kind==='head' ? 'Ano' : 'Ne', p.position_kind==='head' && p.management_level ? p.management_level : '', p.pay_grade != null ? p.pay_grade : '', nm.titul_za];
   });
   // Pozn.: sloupec "Původ" (index 4) slouží současně jako groupColIdx (seskupení pro hromadné
   // hodnoty podle zdrojového úřadu na mapovací stránce) i jako zdroj pro pole zdrojovy_urad u osoby.
-  const mapping = { 0:'orgPersonId', 1:'prijmeni', 2:'jmeno', 3:'titul_pred', 4:'zdrojovy_urad', 5:'odbor_oddeleni', 6:'pracoviste', 7:'pozice', 8:'rozsah_uvazku', 9:'nadrizeny', 10:'rezim_zamestnani', 11:'vedouci', 12:'stupen_rizeni', 13:'platova_trida' };
+  const mapping = { 0:'orgPersonId', 1:'prijmeni', 2:'jmeno', 3:'titul_pred', 4:'zdrojovy_urad', 5:'odbor_oddeleni', 6:'pracoviste', 7:'pozice', 8:'rozsah_uvazku', 9:'nadrizeny', 10:'rezim_zamestnani', 11:'vedouci', 12:'stupen_rizeni', 13:'platova_trida', 14:'titul_za' };
   return { headers, rows, mapping, groupColIdx: 4, newCount: rows.length };
 }
 // Nechá vybrat jeden konkrétní zdrojový úřad (typicky se doladí ÚÚR, pak teprve další úřady),
@@ -7278,7 +7280,7 @@ const HELP = [
   ['❓','Nápověda','Otevře se odkazem <b>? Nápověda</b> v záhlaví nebo klávesou <kbd>?</kbd>, zavře <kbd>Esc</kbd>. Políčko nahoře filtruje témata.']]},
  {g:'Rejstřík (seznam spisů)',items:[
   ['➕','Nový nástup','Ručně založí spis. Pozice a pracoviště se nabízejí z Nastavení; u ručně zadané pozice zůstává vedoucí pozice a platová třída nevyplněná.'],
-  ['🏛️','Stáhnout nové z organigramu','Načte obsazené osoby publikované z aplikace Organigram. Už dříve převzaté osoby se nenabízejí znovu. Přenáší se jméno, pozice, odbor, vedoucí pozice, platová třída a stupeň řízení. Pokud hlásí, že nejsou žádné osoby, zkuste v Organigramu <b>Publikovat seznam osob</b>.'],
+  ['🏛️','Stáhnout nové z organigramu','Načte obsazené osoby publikované z aplikace Organigram. Už dříve převzaté osoby se nenabízejí znovu. Přenáší se jméno, pozice, odbor, vedoucí pozice, platová třída a stupeň řízení. Pokud hlásí, že nejsou žádné osoby, zkuste v Organigramu <b>Publikovat seznam osob</b>. Jméno z organigramu se rozdělí na příjmení, jméno a tituly automaticky (např. „Hübschmanová Jana Mgr.“ → Mgr. Jana Hübschmanová; Mgr., Ing., Bc. a podobné jdou před jméno, Ph.D., MBA apod. za jméno). Pracovní e-mail se navrhuje ve tvaru jmeno.prijmeni@uru.gov.cz bez titulů; má-li osoba víc křestních jmen, použije se první.'],
   ['📄','Vytěžit podklady','Hromadný import z Excelu/JSON. Sloupce se namapují na údaje (zkontrolujte odhad) a lze nastavit <b>společné hodnoty</b> pro celou dávku – pracoviště, důvod vzniku pracovního poměru, typ poměru apod. Hodnota ze sloupce má vždy přednost.'],
   ['🔎','Hledání, filtry a řazení','Vyhledávání funguje na jméno, pozici, pracoviště, zdrojový úřad, administrátora i referenci. Filtry jsou pod záhlavím sloupců, řadit lze kliknutím na název sloupce.'],
   ['↻','Aktualizovat','Rejstřík i spis se po návratu do okna a každých ~45 s sami načtou znovu; tlačítko <b>↻</b> (Aktualizovat) načte aktuální stav hned (např. po odeslání dotazníku zaměstnancem). Ukládání personálního oddělení se slučuje se změnami zaměstnance, takže otevřený spis už jeho údaje nepřepíše.'],
